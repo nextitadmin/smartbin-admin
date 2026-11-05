@@ -87,7 +87,8 @@ export default function Sidebar({ className = "" }) {
                 item.href === "/reconciliation" &&
                 (pathname === "/reconciliation" ||
                   pathname === "/payment-receipt" ||
-                  pathname === "/bills-receipt");
+                  pathname === "/bills-receipt" ||
+                  pathname.startsWith("/bills-receipt/"));
 
               const isBinDistributionSection =
                 item.href === "/smartbin-overview" &&

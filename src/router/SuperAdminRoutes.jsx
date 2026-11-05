@@ -192,5 +192,15 @@ const SuperAdminRoutes = [
             </Suspense>
         ),
     },
+    {
+        path: "/bills-receipt/:billId",
+        element: (
+            <Suspense fallback={<LoadingComponent />}>
+                <ProtectedRoute>
+                    <BillsReceipt />
+                </ProtectedRoute>
+            </Suspense>
+        ),
+    },
 ]
 export default SuperAdminRoutes;

@@ -4,6 +4,7 @@ import Topbar from '../components/Partners/Topbar';
 import api from '../api/apiConfig';
 import { useNavigate } from 'react-router-dom';
 import SkeletonLoader from '../components/SkeletonLoader';
+import useTokenStore from '../stores/tokenStore';
 import {
     PlusIcon,
     MagnifyingGlassIcon,
@@ -94,6 +95,7 @@ const ReportsPage = () => {
             </span>
         );
     };
+
     const fetchReportsAPI = async () => {
         setIsLoading(true);
         try {
@@ -115,7 +117,10 @@ const ReportsPage = () => {
             setIsLoading(false);
         }
     }
+    const bearerToken = useTokenStore((s) => s.bearerToken);
+
     useEffect(() => {
+        if (!bearerToken) return;
         fetchReportsAPI();
     }, []);
 

@@ -37,7 +37,59 @@ const LoadingSpinnerIcon = ({ className }) => (
     </svg>
 );
 
-// StatusBadge component is now imported from components/StatusBadge.jsx
+// Format date helper (e.g., 21-01-25)
+const formatDateSafe = (rawDate) => {
+    if (!rawDate) return 'N/A';
+    try {
+        const d = new Date(rawDate);
+        if (isNaN(d.getTime())) return String(rawDate);
+        const day = String(d.getDate()).padStart(2, '0');
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const year = String(d.getFullYear()).slice(-2);
+        return `${day}-${month}-${year}`;
+    } catch {
+        return 'N/A';
+    }
+};
+
+const formatNameFromEmail = (email) => {
+    if (!email || typeof email !== 'string') return null;
+    const prefix = email.split('@')[0];
+    if (!prefix) return null;
+    const parts = prefix.split(/[._-]/).filter(Boolean);
+    if (!parts.length) return null;
+    return parts.map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+};
+
+const parseNameAndEmail = (rawName, existingEmail = '') => {
+    let name = (rawName && typeof rawName === 'string') ? rawName.trim() : '';
+    let email = (existingEmail && typeof existingEmail === 'string') ? existingEmail.trim() : '';
+
+    if (name) {
+        // Extract embedded email if present in the name string (e.g. "James Abashi  j4jonaco@gmail.com")
+        const emailMatch = name.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        if (emailMatch) {
+            if (!email || email.toLowerCase() === 'n/a') {
+                email = emailMatch[1];
+            }
+            name = name.replace(emailMatch[0], '').replace(/\s{2,}/g, ' ').trim();
+        }
+    }
+
+    // If name is empty or is literally 'N/A', derive readable name from email
+    if (!name || name.toLowerCase() === 'n/a') {
+        if (email && email.toLowerCase() !== 'n/a') {
+            name = formatNameFromEmail(email) || 'N/A';
+        } else {
+            name = 'N/A';
+        }
+    }
+
+    return {
+        name: name || 'N/A',
+        email: email || 'N/A'
+    };
+};
 
 // Custom Tooltip for the Bar Chart
 const CustomTooltip = ({ active, payload, label }) => {
@@ -175,6 +227,7 @@ export default function SmartbinManagement() {
             setApplicationDetails(details);
         } catch (error) {
             console.error("Failed to fetch application details:", error);
+            setApplicationDetails(request);
         } finally {
             setDetailsLoading(false);
         }
@@ -386,23 +439,24 @@ export default function SmartbinManagement() {
 
     
 
-    // Fetch smartbin requests data (table data)
+    // Fetch smartbin requests/orders data: GET /api/v1/lawma/smartbins/orders
     const fetchSmartbinRequests = async (page = 1) => {
+        setRequestsLoading(true);
         try {
-            // Build params object, only including non-empty values
+            // Build query params: page & limit
             const params = {
                 page,
-                size: itemsPerPage,
+                limit: itemsPerPage,
             };
             
-            if (searchTerm) {
-                params.search = searchTerm;
+            if (searchTerm && searchTerm.trim()) {
+                params.search = searchTerm.trim();
             }
-            if (filters.customerType) {
-                params.customerType = filters.customerType;
+            if (filters.customerType && filters.customerType.trim()) {
+                params.customerType = filters.customerType.trim();
             }
-            if (filters.status) {
-                params.status = filters.status;
+            if (filters.status && filters.status.trim()) {
+                params.status = filters.status.trim();
             }
             if (filters.dateFrom) {
                 params.dateFrom = filters.dateFrom;
@@ -411,73 +465,370 @@ export default function SmartbinManagement() {
                 params.dateTo = filters.dateTo;
             }
             
-            const smartbinRequests = await api.get('lawma/smartbins', {
-                params
-            });
+            let response;
+            try {
+                response = await api.get('lawma/smartbins/orders', { params });
+            } catch (err) {
+                // If strict validation fails on additional query params, retry strictly with page & limit
+                if (Object.keys(params).length > 2) {
+                    response = await api.get('lawma/smartbins/orders', {
+                        params: { page, limit: itemsPerPage }
+                    });
+                } else {
+                    throw err;
+                }
+            }
                     
-            // Transform records to requests format
-            const requestsData = smartbinRequests.data.records && Array.isArray(smartbinRequests.data.records) 
-                ? smartbinRequests.data.records.map((record, index) => {
-                    return {
-                        id: record.id || index,
-                        name: record.name || 'N/A',
-                        customerType: record.customerType || 'Unknown',
-                        email: record.email || 'N/A',
-                        phone: record.phone || 'N/A',
-                        address: record.address || 'N/A',
-                        status: record.status || 'pending',
-                        date: record.date ? new Date(record.date).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : 'N/A',
-                        approvedDate: record.approvedDate ? new Date(record.approvedDate).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : null,
-                        deliveredDate: record.deliveredDate ? new Date(record.deliveredDate).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : null,
-                        deliveredBy: record.deliveredBy || null,
-                        lga: record.lga || 'Unknown',
+            const payload = response?.data?.data ?? response?.data ?? {};
 
-                    };
-                })
-                : [];
+            // Extract records/orders from varied backend shapes
+            const rawRecords =
+                Array.isArray(payload?.orders) ? payload.orders :
+                Array.isArray(payload?.records) ? payload.records :
+                Array.isArray(payload?.items) ? payload.items :
+                Array.isArray(payload?.data) ? payload.data :
+                Array.isArray(payload) ? payload :
+                Array.isArray(response?.data?.records) ? response.data.records :
+                Array.isArray(response?.data?.orders) ? response.data.orders :
+                Array.isArray(response?.data?.items) ? response.data.items :
+                Array.isArray(response?.data) ? response.data :
+                [];
+
+            // Transform records to requests/orders format
+            const requestsData = rawRecords.map((record, index) => {
+                const rawDate =
+                    record.createdAt ||
+                    record.datePending ||
+                    record.dateProcessed ||
+                    record.processedDate ||
+                    record.date ||
+                    record.orderDate ||
+                    record.created_at;
+
+                const approvedRaw = record.approvedDate || record.approved_date || record.dateAssigned || record.dateAddedToInventory;
+                const deliveredRaw = record.deliveredDate || record.deliveredOn || record.delivered_date || record.dateDelivered;
+
+                // Candidate names
+                const candidateNames = [
+                    record.customerName,
+                    record.name,
+                    record.customer,
+                    record.fullName,
+                    record.receiverName,
+                    record.user ? `${record.user.firstName || ''} ${record.user.lastName || ''}`.trim() : null,
+                    record.user?.fullName,
+                    record.user?.name,
+                    record.userName,
+                    record.residentName,
+                ];
+                let rawCandidate = '';
+                for (const c of candidateNames) {
+                    if (c && typeof c === 'string' && c.trim() && c.trim().toLowerCase() !== 'n/a') {
+                        rawCandidate = c.trim();
+                        break;
+                    }
+                }
+                if (!rawCandidate && record.customerName) {
+                    rawCandidate = record.customerName;
+                }
+
+                const rawEmail = record.email || record.emailAddress || record.user?.email || '';
+                const { name: resolvedName, email: resolvedEmail } = parseNameAndEmail(rawCandidate, rawEmail);
+
+                const customerType =
+                    record.customerType ||
+                    record.userType ||
+                    record.type ||
+                    record.user?.customerType ||
+                    record.user?.userType ||
+                    'Resident';
+
+                const email = resolvedEmail;
+
+                const phone =
+                    record.phoneNumber ||
+                    record.phone ||
+                    record.phone_number ||
+                    record.user?.phoneNumber ||
+                    record.user?.phone ||
+                    'N/A';
+
+                const rawAddress =
+                    record.address ||
+                    record.destination ||
+                    record.deliveryAddress ||
+                    record.delivery_address ||
+                    record.location ||
+                    record.street ||
+                    record.customerAddress ||
+                    record.customer_address ||
+                    record.user?.address ||
+                    record.user?.location ||
+                    record.household?.address;
+
+                const address = (rawAddress && typeof rawAddress === 'string' && rawAddress.trim() && rawAddress.trim().toLowerCase() !== 'n/a')
+                    ? rawAddress.trim()
+                    : (record.lga ? `${record.lga}, Lagos` : 'N/A');
+
+                const status = (
+                    record.status ||
+                    record.orderStatus ||
+                    record.deliveryStatus ||
+                    record.currentStatus ||
+                    'pending'
+                ).toLowerCase();
+
+                // LGA extraction: if not explicitly provided, detect from address / destination
+                let lga = record.lga || record.localGovernmentArea || record.user?.lga;
+                if (!lga && (address || record.destination)) {
+                    const text = `${address} ${record.destination || ''}`.toLowerCase();
+                    const knownLgas = [
+                        'Agege', 'Ajeromi-Ifelodun', 'Alimosho', 'Amuwo-Odofin', 'Apapa',
+                        'Badagry', 'Epe', 'Eti-Osa', 'Eti Osa', 'Ibeju-Lekki', 'Ibeju Lekki',
+                        'Ifako-Ijaiye', 'Ikeja', 'Ikorodu', 'Kosofe', 'Lagos Island',
+                        'Lagos Mainland', 'Mushin', 'Ojo', 'Oshodi-Isolo', 'Shomolu', 'Surulere'
+                    ];
+                    const matched = knownLgas.find(l => text.includes(l.toLowerCase()));
+                    if (matched) lga = matched;
+                }
+
+                const orderIdVal = record.orderId || record.id || record._id || index;
+
+                return {
+                    id: orderIdVal,
+                    orderId: orderIdVal,
+                    name: resolvedName,
+                    customerType,
+                    email,
+                    phone,
+                    address,
+                    destination: address,
+                    status,
+                    date: formatDateSafe(rawDate),
+                    rawDate,
+                    dateProcessed: rawDate,
+                    approvedDate: formatDateSafe(approvedRaw) !== 'N/A' ? formatDateSafe(approvedRaw) : null,
+                    deliveredDate: formatDateSafe(deliveredRaw) !== 'N/A' ? formatDateSafe(deliveredRaw) : null,
+                    deliveredBy: record.deliveredBy || record.assignedTo || record.delivered_by || null,
+                    lga: lga || 'Unknown',
+                    binType: record.binType || record.type || record.bin_type || null,
+                    notes: record.notes || record.description || null,
+                    raw: record,
+                };
+            });
             
             setRequests(requestsData);
-            const paging = smartbinRequests.data && smartbinRequests.data.paging ? smartbinRequests.data.paging : null;
+
+            // Asynchronously enrich items with missing addresses from the tracker endpoint
+            const needsEnrichment = requestsData.filter(r => (!r.address || r.address === 'N/A' || r.address.endsWith(', Lagos')) && r.id);
+            if (needsEnrichment.length > 0) {
+                Promise.allSettled(
+                    needsEnrichment.map(async (item) => {
+                        const targetId = item.id || item.orderId;
+                        if (!targetId) return null;
+                        try {
+                            let res;
+                            try {
+                                res = await api.get(`lawma/smartbins/${targetId}/tracker`);
+                            } catch {
+                                res = await api.get(`lawma/smartbins/application-details?applicationId=${targetId}`);
+                            }
+                            const tData = res?.data?.data ?? res?.data ?? {};
+                            const rawTAddr = tData.address || tData.destination || null;
+                            const email = tData.email || null;
+                            const phone = tData.phoneNumber || tData.phone || null;
+                            const lga = tData.lga || null;
+                            const rawCust = tData.customerName || null;
+                            return { id: item.id, addr: rawTAddr, email, phone, lga, custName: rawCust };
+                        } catch {
+                            return null;
+                        }
+                    })
+                ).then(results => {
+                    const enrichMap = {};
+                    results.forEach(res => {
+                        if (res.status === 'fulfilled' && res.value && (res.value.addr || res.value.custName)) {
+                            enrichMap[res.value.id] = res.value;
+                        }
+                    });
+
+                    if (Object.keys(enrichMap).length > 0) {
+                        setRequests(prev => prev.map(req => {
+                            const extra = enrichMap[req.id];
+                            if (!extra) return req;
+
+                            const finalAddr = (extra.addr && extra.addr.trim() && extra.addr.toLowerCase() !== 'n/a')
+                                ? extra.addr.trim()
+                                : req.address;
+
+                            const { name: finalName, email: finalEmail } = parseNameAndEmail(
+                                (extra.custName && extra.custName.trim().toLowerCase() !== 'n/a') ? extra.custName : req.name,
+                                extra.email || req.email
+                            );
+
+                            return {
+                                ...req,
+                                address: finalAddr,
+                                destination: finalAddr,
+                                name: finalName || req.name,
+                                phone: extra.phone || req.phone,
+                                email: finalEmail || req.email,
+                                lga: extra.lga || req.lga
+                            };
+                        }));
+                    }
+                });
+            }
+
+            // Extract paging metadata
+            const paging =
+                payload?.paging ||
+                payload?.pagination ||
+                payload?.meta ||
+                response?.data?.paging ||
+                response?.data?.pagination ||
+                null;
+
             if (paging) {
-                setServerPaging(paging);
-                setCurrentPage(paging.page || 1);
+                const pageNum = Number(paging.page ?? paging.currentPage ?? page);
+                const totalCount = Number(paging.total ?? paging.totalCount ?? paging.totalRecords ?? paging.count ?? rawRecords.length);
+                const limitNum = Number(paging.limit ?? paging.size ?? paging.pageSize ?? itemsPerPage);
+                const pagesCount = Number(paging.pages ?? paging.totalPages ?? Math.max(1, Math.ceil(totalCount / limitNum)));
+
+                setServerPaging({
+                    page: pageNum,
+                    total: totalCount,
+                    pages: pagesCount,
+                    limit: limitNum,
+                    size: limitNum,
+                });
+                setCurrentPage(pageNum);
             } else {
-                setServerPaging(null);
+                setServerPaging({
+                    page,
+                    total: rawRecords.length,
+                    pages: Math.max(1, Math.ceil(rawRecords.length / itemsPerPage)),
+                    limit: itemsPerPage,
+                    size: itemsPerPage,
+                });
+                setCurrentPage(page);
             }
             
         } catch (error) {
-            console.error('Error fetching smartbin requests:', error);
+            console.error('Error fetching smartbin orders:', error);
             setRequests([]);
             setServerPaging(null);
+        } finally {
+            setRequestsLoading(false);
         }
     };
 
     // Fetch application details for tracking
     const fetchApplicationDetails = async (id) => {
         try {
-            const response = await api.get(`lawma/smartbins/application-details?applicationId=${id}`);
+            let response;
+            try {
+                response = await api.get(`lawma/smartbins/${id}/tracker`);
+            } catch (err) {
+                response = await api.get(`lawma/smartbins/application-details?applicationId=${id}`);
+            }
             
             // Transform the response to get the application details
-            const applicationDetails = response.data.records && Array.isArray(response.data.records) && response.data.records.length > 0
-                ? response.data.records[0] // Get the first (and should be only) record
-                : response.data;
+            const raw = response?.data?.data ?? response?.data ?? {};
+            const applicationDetails = (Array.isArray(raw?.records) && raw.records[0]) || raw;
             
+            // Resolve customer name and extracted email
+            let extractedEmail = applicationDetails.email || applicationDetails.emailAddress || '';
+            let rawCustName = applicationDetails.customerName || applicationDetails.name || '';
+            
+            // If email is embedded in customerName (e.g. "James Abashi  j4jonaco@gmail.com")
+            const emailMatch = typeof rawCustName === 'string' ? rawCustName.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/) : null;
+            if (emailMatch) {
+                if (!extractedEmail) extractedEmail = emailMatch[1];
+                rawCustName = rawCustName.replace(emailMatch[0], '').trim();
+            }
+
+            let resolvedName = rawCustName && rawCustName.trim().toLowerCase() !== 'n/a' ? rawCustName.trim() : null;
+            if (!resolvedName && applicationDetails.receiverName) resolvedName = applicationDetails.receiverName;
+            if (!resolvedName && extractedEmail) resolvedName = formatNameFromEmail(extractedEmail);
+            if (!resolvedName) resolvedName = rawCustName || 'N/A';
+
+            // Resolve address
+            const addr = applicationDetails.address || applicationDetails.destination || 'N/A';
+
+            // Resolve LGA
+            let lga = applicationDetails.lga || applicationDetails.localGovernmentArea;
+            if (!lga && addr && addr !== 'N/A') {
+                const knownLgas = [
+                    'Agege', 'Ajeromi-Ifelodun', 'Alimosho', 'Amuwo-Odofin', 'Apapa',
+                    'Badagry', 'Epe', 'Eti-Osa', 'Eti Osa', 'Ibeju-Lekki', 'Ibeju Lekki',
+                    'Ifako-Ijaiye', 'Ikeja', 'Ikorodu', 'Kosofe', 'Lagos Island',
+                    'Lagos Mainland', 'Mushin', 'Ojo', 'Oshodi-Isolo', 'Shomolu', 'Surulere'
+                ];
+                const matched = knownLgas.find(l => addr.toLowerCase().includes(l.toLowerCase()));
+                if (matched) lga = matched;
+            }
+
+            // Resolve history/timeline
+            const rawHistory =
+                (Array.isArray(applicationDetails.applicationHistory) && applicationDetails.applicationHistory) ||
+                (Array.isArray(applicationDetails.timeline) && applicationDetails.timeline) ||
+                [];
+
+            const statusVal = (
+                applicationDetails.status ||
+                rawHistory[0]?.status ||
+                'pending'
+            ).toLowerCase();
+
+            const timeline = rawHistory.map((item, index) => {
+                const st = item.status || (index === 0 ? statusVal : 'update');
+                const desc = item.description || (
+                    st === 'pending'
+                        ? 'Application successful awaiting approval'
+                        : st === 'approved'
+                        ? 'Application approved'
+                        : st === 'inventory'
+                        ? 'Smart bin added to inventory'
+                        : st === 'assigned'
+                        ? 'Assigned for delivery'
+                        : st === 'delivered'
+                        ? 'Smart bin delivered successfully'
+                        : st === 'activated'
+                        ? 'Smart bin activated'
+                        : `Status updated to ${st}`
+                );
+                return {
+                    id: `${item.timestamp || index}-${index}`,
+                    date: formatDateSafe(item.timestamp),
+                    status: st,
+                    description: desc
+                };
+            });
+
             // Transform the record to match our expected format
             const transformedDetails = {
-                id: applicationDetails.id,
-                name: applicationDetails.name || 'N/A',
-                customerType: applicationDetails.customerType || 'Unknown',
-                email: applicationDetails.email || applicationDetails.emailAddress || 'N/A',
-                phone: applicationDetails.phone || applicationDetails.phoneNumber || 'N/A',
-                address: applicationDetails.address || 'N/A',
-                status: applicationDetails.status || 'pending',
-                date: applicationDetails.date ? new Date(applicationDetails.date).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : 'N/A',
-                approvedDate: applicationDetails.approvedDate ? new Date(applicationDetails.approvedDate).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : null,
-                deliveredDate: applicationDetails.deliveredDate || applicationDetails.deliveredOn ? new Date(applicationDetails.deliveredDate || applicationDetails.deliveredOn).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '-') : null,
+                id: applicationDetails.id || applicationDetails.orderId || id,
+                orderId: applicationDetails.orderId || applicationDetails.id || id,
+                name: resolvedName,
+                customerType: applicationDetails.customerType || 'Resident',
+                email: extractedEmail || 'N/A',
+                phone: applicationDetails.phoneNumber || applicationDetails.phone || 'N/A',
+                address: addr,
+                destination: addr,
+                status: statusVal,
+                date: formatDateSafe(applicationDetails.createdAt || applicationDetails.datePending || applicationDetails.dateProcessed || applicationDetails.date),
+                approvedDate: formatDateSafe(applicationDetails.approvedDate || applicationDetails.dateAssigned || applicationDetails.dateAddedToInventory) !== 'N/A' ? formatDateSafe(applicationDetails.approvedDate || applicationDetails.dateAssigned || applicationDetails.dateAddedToInventory) : null,
+                deliveredDate: formatDateSafe(applicationDetails.deliveredDate || applicationDetails.dateDelivered) !== 'N/A' ? formatDateSafe(applicationDetails.deliveredDate || applicationDetails.dateDelivered) : null,
                 deliveredBy: applicationDetails.deliveredBy || applicationDetails.assignedTo || null,
-                lga: applicationDetails.lga || applicationDetails.localGovernmentArea || 'Unknown',
-                binType: applicationDetails.binType,
-                notes: applicationDetails.notes || applicationDetails.description || null
+                assignedTo: applicationDetails.assignedTo || null,
+                receiverName: applicationDetails.receiverName || null,
+                receiverType: applicationDetails.receiverType || null,
+                quantity: applicationDetails.quantity || 1,
+                lga: lga || 'Unknown',
+                binType: applicationDetails.binType || 'smart',
+                notes: applicationDetails.notes || applicationDetails.description || null,
+                timeline
             };
             
             return transformedDetails;
@@ -918,30 +1269,47 @@ export default function SmartbinManagement() {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {currentPageItems.map((request, index) => (
-                                                    <tr key={request.id} className="border-b border-zinc-100 hover:bg-zinc-50 transition-colors">
-                                                        <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{startIndex + index + 1}.</td>
-                                                        <td className="px-4 py-3 text-sm text-zinc-900 whitespace-nowrap">{request.name}</td>
-                                                        <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.customerType}</td>
-                                                        <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.date}</td>
-                                                        <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.address}</td>
-                                                        <td className="px-4 py-3 text-sm whitespace-nowrap">
-                                                            <StatusBadge status={request.status} />
-                                                        </td>
-                                                        <td className="px-4 py-3 whitespace-nowrap">
-                                                            <div className="relative">
-                                                                <button
-                                                                    onClick={(e) => handleRowActionClick(request.id, e)}
-                                                                    type="button"
-                                                                    className="p-1 text-zinc-500 hover:text-zinc-700"
-                                                                >
-                                                                    <EllipsisVerticalIcon className="w-5 h-5" />
-                                                                </button>
-                                                                {/* Dropdown rendered via portal below */}
+                                                {requestsLoading ? (
+                                                    <tr>
+                                                        <td colSpan="7" className="text-center py-10">
+                                                            <div className="flex justify-center items-center gap-2 text-zinc-500">
+                                                                <LoadingSpinnerIcon className="w-5 h-5 animate-spin" />
+                                                                <span>Loading bin orders...</span>
                                                             </div>
                                                         </td>
                                                     </tr>
-                                                ))}
+                                                ) : currentPageItems.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan="7" className="text-center py-10 text-zinc-500">
+                                                            No bin orders found.
+                                                        </td>
+                                                    </tr>
+                                                ) : (
+                                                    currentPageItems.map((request, index) => (
+                                                        <tr key={request.id} className="border-b border-zinc-100 hover:bg-zinc-50 transition-colors">
+                                                            <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{startIndex + index + 1}.</td>
+                                                            <td className="px-4 py-3 text-sm text-zinc-900 whitespace-nowrap">{request.name}</td>
+                                                            <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.customerType}</td>
+                                                            <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.date}</td>
+                                                            <td className="px-4 py-3 text-sm text-zinc-700 whitespace-nowrap">{request.address}</td>
+                                                            <td className="px-4 py-3 text-sm whitespace-nowrap">
+                                                                <StatusBadge status={request.status} />
+                                                            </td>
+                                                            <td className="px-4 py-3 whitespace-nowrap">
+                                                                <div className="relative">
+                                                                    <button
+                                                                        onClick={(e) => handleRowActionClick(request.id, e)}
+                                                                        type="button"
+                                                                        className="p-1 text-zinc-500 hover:text-zinc-700"
+                                                                    >
+                                                                        <EllipsisVerticalIcon className="w-5 h-5" />
+                                                                    </button>
+                                                                    {/* Dropdown rendered via portal below */}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))
+                                                )}
                                             </tbody>
                                         </table>
                                         
@@ -1049,6 +1417,24 @@ export default function SmartbinManagement() {
                                                     {/* Additional details from API */}
                                                     {applicationDetails && (
                                                         <>
+                                                            {applicationDetails.quantity && (
+                                                                <div className="flex justify-between items-center py-2">
+                                                                    <p className="text-xs uppercase text-zinc-500">Quantity</p>
+                                                                    <p className="text-sm font-medium text-zinc-800">{applicationDetails.quantity}</p>
+                                                                </div>
+                                                            )}
+                                                            {applicationDetails.receiverType && (
+                                                                <div className="flex justify-between items-center py-2">
+                                                                    <p className="text-xs uppercase text-zinc-500">Receiver Type</p>
+                                                                    <p className="text-sm font-medium text-zinc-800 capitalize">{applicationDetails.receiverType}</p>
+                                                                </div>
+                                                            )}
+                                                            {applicationDetails.receiverName && (
+                                                                <div className="flex justify-between items-center py-2">
+                                                                    <p className="text-xs uppercase text-zinc-500">Receiver Name</p>
+                                                                    <p className="text-sm font-medium text-zinc-800">{applicationDetails.receiverName}</p>
+                                                                </div>
+                                                            )}
                                                             {applicationDetails.lga && (
                                                                 <div className="flex justify-between items-center py-2">
                                                                     <p className="text-xs uppercase text-zinc-500">LGA</p>
@@ -1065,6 +1451,27 @@ export default function SmartbinManagement() {
                                                                 <div className="flex justify-between items-start py-2">
                                                                     <p className="text-xs uppercase text-zinc-500">Notes</p>
                                                                     <p className="text-sm font-medium text-zinc-800 text-right max-w-[200px] break-words">{applicationDetails.notes}</p>
+                                                                </div>
+                                                            )}
+                                                            {Array.isArray(applicationDetails.timeline) && applicationDetails.timeline.length > 0 && (
+                                                                <div className="pt-4 border-t border-zinc-200">
+                                                                    <p className="text-xs uppercase font-semibold text-zinc-600 mb-3">Application History</p>
+                                                                    <div className="space-y-3">
+                                                                        {applicationDetails.timeline.map((item, index) => (
+                                                                            <div key={item.id || index} className="flex items-start gap-3 p-2.5 bg-zinc-50 rounded-lg">
+                                                                                <div className="w-2 h-2 rounded-full bg-green-600 mt-1 flex-shrink-0"></div>
+                                                                                <div className="flex-1 min-w-0">
+                                                                                    <div className="flex justify-between items-center gap-2">
+                                                                                        <span className="font-medium text-xs text-zinc-900 capitalize">{item.status}</span>
+                                                                                        <span className="text-[11px] text-zinc-400 whitespace-nowrap">{item.date}</span>
+                                                                                    </div>
+                                                                                    {item.description && (
+                                                                                        <p className="text-xs text-zinc-600 mt-0.5">{item.description}</p>
+                                                                                    )}
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
                                                                 </div>
                                                             )}
                                                         </>
@@ -1086,7 +1493,7 @@ export default function SmartbinManagement() {
                                     >
                                         <button 
                                             onClick={() => {
-                                                const req = currentPageItems.find(r => r.id === actionMenuOpen);
+                                                const req = currentPageItems.find(r => String(r.id) === String(actionMenuOpen));
                                                 if (req) openTrackApplication(req);
                                             }}
                                             className="w-full text-left px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-50 transition-colors duration-150"
@@ -1095,7 +1502,7 @@ export default function SmartbinManagement() {
                                         </button>
                                         <button 
                                             onClick={() => {
-                                                const req = currentPageItems.find(r => r.id === actionMenuOpen);
+                                                const req = currentPageItems.find(r => String(r.id) === String(actionMenuOpen));
                                                 if (req) openTrackApplicationModal(req);
                                             }}
                                             className="w-full text-left px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-50 transition-colors duration-150"
