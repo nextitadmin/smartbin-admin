@@ -86,7 +86,7 @@ const SmartBinReport = () => {
             }
             const reportId = typeof binData === 'object' && binData !== null ? (binData.id ?? binData.s_n ?? binData.reportId) : binData;
 
-            const { data } = await api.get(`/corporate/reports/${reportId}`);
+            const { data } = await api.get(`/lawma/admin/reports/${reportId}`);
             if (data.success) {
                 const reportsData = (data.data?.data?.records || []).map((item, index) => ({
                     sn: index + 1,

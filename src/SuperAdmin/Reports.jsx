@@ -39,6 +39,7 @@ const ReportsPage = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const limit = 10;
+    const [refreshKey, setRefreshKey] = useState(0);
 
     const [sortConfig, setSortConfig] = useState({ key: 'generation_date', direction: 'descending' });
 
@@ -148,7 +149,7 @@ const ReportsPage = () => {
         return () => {
             active = false;
         };
-    }, [currentPage, searchTerm, filterReportType, startDate, endDate]);
+    }, [currentPage, searchTerm, filterReportType, startDate, endDate, refreshKey]);
 
     const processedReports = useMemo(() => {
         let sorted = [...reports];
@@ -504,6 +505,10 @@ const ReportsPage = () => {
             <GenerateReportModal
                 isOpen={isGenerateModalOpen}
                 onClose={() => setIsGenerateModalOpen(false)}
+                onReportGenerated={() => {
+                    setRefreshKey(prev => prev + 1);
+                    showNotification('Report generated successfully!', 'success');
+                }}
             />
         </>
     );

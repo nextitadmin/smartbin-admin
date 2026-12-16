@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import api from '../../api/apiConfig';
 
-// --- SVG Icon Components (Raw Hero Icons) ---
+// --- SVG Icon Components ---
 
 const XMarkIcon = ({ className = "w-6 h-6" }) => (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
@@ -21,8 +21,8 @@ const ClockIcon = ({ className = "w-5 h-5" }) => (
     </svg>
 );
 
-const PlusIcon = ({ className = "w-5 h-5" }) => (
-    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
+const PlusIcon = ({ className = "w-4 h-4" }) => (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={className}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
     </svg>
 );
@@ -35,11 +35,14 @@ const TrashIcon = ({ className = "w-5 h-5" }) => (
 
 const CheckCircleIcon = ({ className = "w-[93px] h-[93px]" }) => (
     <img
-      src="/images/successimage.png"
-      alt="Success"
-      className={`${className} object-contain`}
+        src="/images/successimage.png"
+        alt="Success"
+        className={`${className} object-contain`}
+        onError={(e) => {
+            e.currentTarget.style.display = 'none';
+        }}
     />
-);  
+);
 
 const XCircleIcon = ({ className = "w-12 h-12" }) => (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
@@ -47,7 +50,6 @@ const XCircleIcon = ({ className = "w-12 h-12" }) => (
     </svg>
 );
 
-// Custom animated spinner
 const LoadingSpinner = () => (
     <svg className="animate-spin h-12 w-12 text-green-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
@@ -55,39 +57,37 @@ const LoadingSpinner = () => (
     </svg>
 );
 
-// --- Helper Components ---
+// --- Form Helper Components ---
 
-// Custom Select Component
-const CustomSelect = ({ children, ...props }) => (
+const CustomSelect = ({ icon, children, ...props }) => (
     <div className="relative w-full">
+        {icon && <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">{icon}</div>}
         <select
-            className="appearance-none w-full bg-white border border-zinc-300 text-zinc-700 py-3 px-4 pr-8 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-green-500"
+            className={`appearance-none w-full bg-white border border-zinc-300 text-zinc-700 py-3 px-4 pr-9 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-green-500 text-sm cursor-pointer ${icon ? 'pl-10' : ''}`}
             {...props}
         >
             {children}
         </select>
-        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-zinc-700">
-            <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-zinc-600">
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
             </svg>
         </div>
     </div>
 );
 
-// Custom Input Component
 const CustomInput = ({ icon, ...props }) => (
     <div className="relative w-full">
         {icon && <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">{icon}</div>}
         <input
-            className={`w-full bg-white border border-zinc-300 text-zinc-700 py-3 px-4 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-green-500 ${icon ? 'pl-10' : ''}`}
+            className={`w-full bg-white border border-zinc-300 text-zinc-700 py-3 px-4 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-green-500 text-sm ${icon ? 'pl-10' : ''}`}
             {...props}
         />
     </div>
 );
 
-// Custom Radio Component
 const CustomRadio = ({ label, name, value, checked, onChange }) => (
-    <label className="flex items-center space-x-2 cursor-pointer">
+    <label className="flex items-center space-x-2.5 cursor-pointer select-none">
         <input
             type="radio"
             name={name}
@@ -96,121 +96,243 @@ const CustomRadio = ({ label, name, value, checked, onChange }) => (
             onChange={onChange}
             className="hidden"
         />
-        <span className={`w-5 h-5 flex items-center justify-center rounded-full border border-zinc-400 ${checked ? 'bg-green-600 border-green-600' : 'bg-white'}`}>
-            {checked && <span className="w-2 h-2 rounded-full bg-white"></span>}
+        <span className={`w-5 h-5 flex items-center justify-center rounded-full border transition-colors ${checked ? 'border-green-700 bg-white' : 'border-zinc-300 bg-white'}`}>
+            {checked && <span className="w-2.5 h-2.5 rounded-full bg-green-700"></span>}
         </span>
-        <span className="text-zinc-700">{label}</span>
+        <span className="text-zinc-700 text-sm font-medium">{label}</span>
     </label>
 );
 
+// --- Constants ---
+
+const REPORT_TYPES = [
+    { value: 'revenue', label: 'Revenue report' },
+    { value: 'payment-history', label: 'Payment history' },
+    { value: 'waste-pickup', label: 'Waste pickup' },
+    { value: 'waste-disposed', label: 'Waste disposed' },
+    { value: 'smartbin-request', label: 'Bin request lifecycle' },
+    { value: 'smartbin-delivered', label: 'Bin delivered report' },
+    { value: 'user-registration', label: 'User registration' },
+    { value: 'unpaid-bills', label: 'Unpaid bills' },
+];
+
+const formatDisplayTime = (timeStr) => {
+    if (!timeStr) return '9:00am';
+    if (timeStr.includes('am') || timeStr.includes('pm')) return timeStr;
+    const [hours, minutes] = timeStr.split(':');
+    if (!hours) return timeStr;
+    const h = parseInt(hours, 10);
+    const m = minutes || '00';
+    const ampm = h >= 12 ? 'pm' : 'am';
+    const formattedH = h % 12 || 12;
+    return `${formattedH}:${m}${ampm}`;
+};
+
 // --- Main Modal Component ---
 
-const GenerateReportModal = ({ isOpen, onClose }) => {
+const GenerateReportModal = ({ isOpen, onClose, onReportGenerated }) => {
     // 'form', 'processing', 'success', 'error'
     const [modalState, setModalState] = useState('form');
     const [reportMethod, setReportMethod] = useState('manual'); // 'manual' or 'auto'
-    const [reportType, setReportType] = useState('');
+    const [reportType, setReportType] = useState('revenue');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
-    const [primaryEmail, setPrimaryEmail] = useState('');
+    const [primaryEmail, setPrimaryEmail] = useState(() => localStorage.getItem('email') || 'jidemomodu@gmail.com');
     const [secondaryEmails, setSecondaryEmails] = useState([]);
-    const [reportSchedule, setReportSchedule] = useState('quarterly');
+    const [reportSchedule, setReportSchedule] = useState('weekly');
     const [day, setDay] = useState('thursday');
     const [time, setTime] = useState('09:00');
+    const [errorMessage, setErrorMessage] = useState('');
+
+    // Dynamic Secondary Email handlers
+    const addSecondaryEmail = () => {
+        setSecondaryEmails(prev => [...prev, { id: Date.now(), value: '' }]);
+    };
+
+    const removeSecondaryEmail = (id) => {
+        setSecondaryEmails(prev => prev.filter(email => email.id !== id));
+    };
+
+    const updateSecondaryEmail = (id, value) => {
+        setSecondaryEmails(prev =>
+            prev.map(email => email.id === id ? { ...email, value } : email)
+        );
+    };
 
     // Resets the form and closes the modal
     const handleClose = () => {
         setModalState('form');
         setReportMethod('manual');
-        setReportType('');
-        // ... reset other fields if needed
+        setReportType('revenue');
+        setStartDate('');
+        setEndDate('');
+        setPrimaryEmail(localStorage.getItem('email') || 'jidemomodu@gmail.com');
+        setSecondaryEmails([]);
+        setReportSchedule('weekly');
+        setDay('thursday');
+        setTime('09:00');
+        setErrorMessage('');
         onClose();
     };
 
     // Resets the form to its initial state
     const resetToForm = () => {
         setModalState('form');
-        // Don't reset form fields, user might want to correct something
     };
 
-    // --- Dynamic Email Field Handlers ---
-    const addSecondaryEmail = () => {
-        setSecondaryEmails([...secondaryEmails, { id: Date.now(), value: '' }]);
-    };
-
-    const removeSecondaryEmail = (id) => {
-        setSecondaryEmails(secondaryEmails.filter(email => email.id !== id));
-    };
-
-    const updateSecondaryEmail = (id, value) => {
-        setSecondaryEmails(
-            secondaryEmails.map(email =>
-                email.id === id ? { ...email, value } : email
-            )
-        );
+    // Helper text matching the auto reporting design banner
+    const getHelperText = () => {
+        const displayDay = day ? day.toLowerCase() : 'thursday';
+        const displayTime = formatDisplayTime(time);
+        if (reportSchedule === 'weekly') {
+            return `Report will be sent every ${displayDay} by ${displayTime}`;
+        }
+        if (reportSchedule === 'monthly') {
+            return `Report will be sent every month on ${displayDay} by ${displayTime}`;
+        }
+        if (reportSchedule === 'quarterly') {
+            const capitalizedDay = day.charAt(0).toUpperCase() + day.slice(1).toLowerCase();
+            return `Report will be sent first ${capitalizedDay} of the month after quarter ends by ${displayTime.toUpperCase()}`;
+        }
+        return `Report will be sent every ${displayDay} by ${displayTime}`;
     };
 
     // --- Form Submission Handler ---
     const handleSubmit = async (e) => {
         e.preventDefault();
+
+        if (!reportType) {
+            setErrorMessage('Please select a report type.');
+            return;
+        }
+
+        if (reportMethod === 'manual') {
+            if (!startDate || !endDate) {
+                setErrorMessage('Please specify both a start date and an end date.');
+                return;
+            }
+
+            if (new Date(startDate) > new Date(endDate)) {
+                setErrorMessage('Start date cannot be after end date.');
+                return;
+            }
+        } else {
+            if (!primaryEmail) {
+                setErrorMessage('Please enter a primary email address.');
+                return;
+            }
+        }
+
         setModalState('processing');
+        setErrorMessage('');
 
         try {
-            const reportName = reportType ? `${reportType.replace(/_/g, ' ')} Report` : 'Generated Report';
+            const typeObj = REPORT_TYPES.find(t => t.value === reportType);
+            const reportName = typeObj ? typeObj.label : 'Generated Report';
+
+            let startIso;
+            let endIso;
+
+            if (reportMethod === 'manual') {
+                const end = new Date(endDate);
+                end.setHours(23, 59, 59, 999);
+                startIso = new Date(startDate).toISOString();
+                endIso = end.toISOString();
+            } else {
+                const now = new Date();
+                const start = new Date();
+                if (reportSchedule === 'weekly') {
+                    start.setDate(now.getDate() - 7);
+                } else if (reportSchedule === 'monthly') {
+                    start.setMonth(now.getMonth() - 1);
+                } else if (reportSchedule === 'quarterly') {
+                    start.setMonth(now.getMonth() - 3);
+                } else {
+                    start.setDate(now.getDate() - 7);
+                }
+                startIso = start.toISOString();
+                endIso = now.toISOString();
+            }
+
             const payload = {
                 reportName,
-                type: reportType === 'bin_request' ? 'smartbin-request' : reportType === 'waste_pickup' ? 'waste-pickup' : reportType === 'revenue' ? 'payment-history' : reportType,
-                startDate: startDate || new Date().toISOString().split('T')[0],
-                endDate: endDate || new Date().toISOString().split('T')[0],
+                type: reportType,
+                startDate: startIso,
+                endDate: endIso,
                 reportMethod,
-                primaryEmail,
-                secondaryEmails: secondaryEmails.map(s => s.value).filter(Boolean),
-                schedule: reportSchedule,
-                day,
-                time
+                ...(reportMethod === 'auto' ? {
+                    primaryEmail,
+                    secondaryEmails: secondaryEmails.map(s => s.value).filter(Boolean),
+                    schedule: reportSchedule,
+                    day,
+                    time
+                } : {})
             };
 
-            const { data } = await api.post('/corporate/reports', payload);
-            if (data?.success) {
+            const response = await api.post('/lawma/superadmin/reports/report', payload);
+            const resData = response?.data;
+
+            if (resData?.success !== false) {
                 setModalState('success');
+                if (onReportGenerated) {
+                    onReportGenerated(resData?.data || resData);
+                }
             } else {
+                setErrorMessage(resData?.message || 'Failed to generate report.');
                 setModalState('error');
             }
         } catch (error) {
             console.error('Failed to generate report:', error);
+            const message = error?.response?.data?.message || error?.message || 'Something went wrong while generating your report.';
+            setErrorMessage(Array.isArray(message) ? message.join(', ') : message);
             setModalState('error');
         }
     };
-
 
     // --- Render Functions for Each Modal State ---
 
     const renderForm = () => (
         <>
             <div className="flex items-center justify-between mb-6">
-                <h2 className="text-2xl font-semibold text-zinc-900">Generate Report</h2>
-                <button onClick={handleClose} className="text-zinc-500 hover:text-zinc-800">
-                    <XMarkIcon className="w-7 h-7" />
+                <h2 className="text-2xl font-bold text-zinc-900">Generate Report</h2>
+                <button
+                    type="button"
+                    onClick={handleClose}
+                    className="text-zinc-500 hover:text-zinc-800 transition-colors p-1"
+                >
+                    <XMarkIcon className="w-6 h-6" />
                 </button>
             </div>
+
+            {errorMessage && (
+                <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
+                    <span>{errorMessage}</span>
+                    <button type="button" onClick={() => setErrorMessage('')} className="text-red-500 hover:text-red-700">
+                        <XMarkIcon className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
 
             <form onSubmit={handleSubmit} className="flex flex-col space-y-5">
                 {/* Report Type */}
                 <div>
-                    <label className="block text-sm font-medium text-zinc-600 mb-1">Report type</label>
-                    <CustomSelect value={reportType} onChange={(e) => setReportType(e.target.value)} required>
-                        <option value="" disabled>Select report type</option>
-                        <option value="revenue">Revenue report</option>
-                        <option value="user_registration">User Registration</option>
-                        <option value="bin_request">Bin Request Lifecycle</option>
-                        <option value="waste_pickup">Waste Pickup</option>
-                        <option value="unpaid_bills">Unpaid Bills</option>
+                    <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                        Report type
+                    </label>
+                    <CustomSelect
+                        value={reportType}
+                        onChange={(e) => setReportType(e.target.value)}
+                        required
+                    >
+                        {REPORT_TYPES.map(type => (
+                            <option key={type.value} value={type.value}>{type.label}</option>
+                        ))}
                     </CustomSelect>
                 </div>
 
                 {/* Report Method */}
                 <div>
-                    <label className="block text-sm font-medium text-zinc-600 mb-2">Report method</label>
+                    <label className="block text-sm font-medium text-zinc-700 mb-2">Report method</label>
                     <div className="flex space-x-6">
                         <CustomRadio
                             label="Manual Reporting"
@@ -231,23 +353,28 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
 
                 {/* --- Conditional Fields --- */}
 
+                {/* Manual Reporting: Date Range */}
                 {reportMethod === 'manual' && (
                     <div className="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">
                         <div className="w-full">
-                            <label className="block text-sm font-medium text-zinc-600 mb-1">Start Date</label>
+                            <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                Start date <span className="text-red-500">*</span>
+                            </label>
                             <CustomInput
                                 type="date"
-                                icon={<CalendarDaysIcon className="text-zinc-500" />}
+                                icon={<CalendarDaysIcon className="text-zinc-400" />}
                                 value={startDate}
                                 onChange={(e) => setStartDate(e.target.value)}
                                 required
                             />
                         </div>
                         <div className="w-full">
-                            <label className="block text-sm font-medium text-zinc-600 mb-1">End Date</label>
+                            <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                End date <span className="text-red-500">*</span>
+                            </label>
                             <CustomInput
                                 type="date"
-                                icon={<CalendarDaysIcon className="text-zinc-500" />}
+                                icon={<CalendarDaysIcon className="text-zinc-400" />}
                                 value={endDate}
                                 onChange={(e) => setEndDate(e.target.value)}
                                 required
@@ -256,11 +383,14 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
                     </div>
                 )}
 
+                {/* Auto Reporting Fields */}
                 {reportMethod === 'auto' && (
-                    <div className="flex flex-col space-y-5">
+                    <div className="flex flex-col space-y-4">
                         {/* Primary Email */}
                         <div>
-                            <label className="block text-sm font-medium text-zinc-600 mb-1">Primary email</label>
+                            <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                Primary email
+                            </label>
                             <CustomInput
                                 type="email"
                                 value={primaryEmail}
@@ -283,26 +413,33 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
                                 <button
                                     type="button"
                                     onClick={() => removeSecondaryEmail(email.id)}
-                                    className="p-2 text-red-500 hover:text-red-700"
+                                    className="p-2 text-red-500 hover:text-red-700 cursor-pointer"
                                 >
                                     <TrashIcon className="w-5 h-5" />
                                 </button>
                             </div>
                         ))}
 
+                        {/* + Add secondary emails button */}
                         <button
                             type="button"
                             onClick={addSecondaryEmail}
-                            className="flex items-center space-x-1 text-sm font-medium text-green-600 hover:text-green-800 self-start"
+                            className="flex items-center space-x-1.5 text-sm font-medium text-green-700 hover:text-green-800 self-start cursor-pointer"
                         >
-                            <PlusIcon className="w-4 h-4" />
+                            <PlusIcon className="w-4 h-4 text-green-700" />
                             <span>Add secondary emails</span>
                         </button>
 
                         {/* Report Schedule */}
                         <div>
-                            <label className="block text-sm font-medium text-zinc-600 mb-1">Report schedule</label>
-                            <CustomSelect value={reportSchedule} onChange={(e) => setReportSchedule(e.target.value)} required>
+                            <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                Report schedule
+                            </label>
+                            <CustomSelect
+                                value={reportSchedule}
+                                onChange={(e) => setReportSchedule(e.target.value)}
+                                required
+                            >
                                 <option value="weekly">Weekly</option>
                                 <option value="monthly">Monthly</option>
                                 <option value="quarterly">Quarterly</option>
@@ -310,10 +447,17 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
                         </div>
 
                         {/* Date & Time */}
-                        <div className="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">
-                            <div className="w-full">
-                                <label className="block text-sm font-medium text-zinc-600 mb-1">Date</label>
-                                <CustomSelect value={day} onChange={(e) => setDay(e.target.value)} required>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                    Date
+                                </label>
+                                <CustomSelect
+                                    icon={<CalendarDaysIcon className="text-zinc-400" />}
+                                    value={day}
+                                    onChange={(e) => setDay(e.target.value)}
+                                    required
+                                >
                                     <option value="monday">Monday</option>
                                     <option value="tuesday">Tuesday</option>
                                     <option value="wednesday">Wednesday</option>
@@ -323,11 +467,13 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
                                     <option value="sunday">Sunday</option>
                                 </CustomSelect>
                             </div>
-                            <div className="w-full">
-                                <label className="block text-sm font-medium text-zinc-600 mb-1">Time</label>
+                            <div>
+                                <label className="block text-sm font-medium text-zinc-700 mb-1.5">
+                                    Time
+                                </label>
                                 <CustomInput
                                     type="time"
-                                    icon={<ClockIcon className="text-zinc-500" />}
+                                    icon={<ClockIcon className="text-zinc-400" />}
                                     value={time}
                                     onChange={(e) => setTime(e.target.value)}
                                     required
@@ -335,21 +481,24 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
                             </div>
                         </div>
 
-                        {/* Helper Text */}
-                        <p className="text-xs text-blue-600">
-                            Report will be sent first Thursday of the month after quarter ends by 9:00AM
-                        </p>
-
+                        {/* Helper Text Banner */}
+                        <div className="self-start">
+                            <div className="inline-block bg-blue-50 text-blue-600 text-xs px-3 py-1.5 rounded-md font-medium">
+                                {getHelperText()}
+                            </div>
+                        </div>
                     </div>
                 )}
 
                 {/* Submit Button */}
-                <button
-                    type="submit"
-                    className="w-full bg-green-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-green-700 transition-colors duration-200"
-                >
-                    Generate report
-                </button>
+                <div className="pt-2">
+                    <button
+                        type="submit"
+                        className="w-full bg-[#0f6b3e] hover:bg-green-700 text-white font-medium py-3 px-4 rounded-lg shadow-sm transition duration-150 ease-in-out flex items-center justify-center cursor-pointer"
+                    >
+                        Generate report
+                    </button>
+                </div>
             </form>
         </>
     );
@@ -359,27 +508,24 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
             <LoadingSpinner />
             <h2 className="text-2xl font-semibold text-zinc-900 mt-6 mb-2">Report is processing</h2>
             <p className="text-zinc-600 max-w-xs mb-8">
-                Your request is processing. We will let you know the moment it is ready.
+                Your request is processing. We are compiling your report analytics now...
             </p>
-            <button
-                onClick={handleClose}
-                className="w-full bg-green-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-green-700 transition-colors duration-200"
-            >
-                Back to reports
-            </button>
         </div>
     );
 
     const renderSuccess = () => (
         <div className="flex flex-col items-center justify-center text-center py-8">
-            <CheckCircleIcon className="w-16 h-16 text-green-600" />
-            <h2 className="text-2xl font-semibold text-zinc-900 mt-6 mb-2">Report Generated</h2>
+            <CheckCircleIcon className="w-16 h-16 text-green-600 mb-2" />
+            <h2 className="text-2xl font-semibold text-zinc-900 mt-4 mb-2">Report Generated</h2>
             <p className="text-zinc-600 max-w-xs mb-8">
-                Your report has been successfully generated and sent.
+                {reportMethod === 'auto'
+                    ? 'Your auto report schedule has been configured successfully.'
+                    : 'Your report has been successfully generated and is available in your reports list.'}
             </p>
             <button
+                type="button"
                 onClick={handleClose}
-                className="w-full bg-green-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-green-700 transition-colors duration-200"
+                className="w-full bg-green-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-green-700 transition-colors duration-200 cursor-pointer"
             >
                 Done
             </button>
@@ -388,21 +534,21 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
 
     const renderError = () => (
         <div className="flex flex-col items-center justify-center text-center py-8">
-            <XCircleIcon className="w-16 h-16 text-red-600" />
-            <h2 className="text-2xl font-semibold text-zinc-900 mt-6 mb-2">Error Generating Report</h2>
+            <XCircleIcon className="w-16 h-16 text-red-600 mb-2" />
+            <h2 className="text-2xl font-semibold text-zinc-900 mt-4 mb-2">Error Generating Report</h2>
             <p className="text-zinc-600 max-w-xs mb-8">
-                Something went wrong while generating your report. Please try again.
+                {errorMessage || "Something went wrong while generating your report. Please try again."}
             </p>
             <button
+                type="button"
                 onClick={resetToForm}
-                className="w-full bg-red-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-red-700 transition-colors duration-200"
+                className="w-full bg-red-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-red-700 transition-colors duration-200 cursor-pointer"
             >
                 Try Again
             </button>
         </div>
     );
 
-    // Helper to render the correct modal content
     const renderModalContent = () => {
         switch (modalState) {
             case 'form':
@@ -421,9 +567,7 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
     if (!isOpen) return null;
 
     return (
-        // Modal Overlay
         <div className="fixed inset-0 bg-zinc-900/50 flex items-center justify-center p-4 z-50">
-            {/* Modal Content */}
             <div className="bg-white rounded-2xl w-full max-w-lg p-6 sm:p-8 max-h-[90vh] overflow-y-auto">
                 {renderModalContent()}
             </div>
@@ -432,6 +576,3 @@ const GenerateReportModal = ({ isOpen, onClose }) => {
 };
 
 export default GenerateReportModal;
-
-
-

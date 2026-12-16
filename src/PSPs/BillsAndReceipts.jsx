@@ -935,17 +935,17 @@ const BillsAndReceipts = () => {
                                         </div>
 
                                         {/* Verify Payment Card */}
-                                        <div className="flex-1 min-w-[200px] bg-white rounded-lg p-6  hover:bg-green-800 hover:text-white transition-all duration-200 cursor-pointer group">
+                                        <div className="flex-1 min-w-[200px] bg-green-700 rounded-lg p-6  hover:bg-white hover:text-green transition-all duration-200 cursor-pointer group">
                                             <div className="text-center">
                                                 <div className="flex items-center justify-center mb-4 mx-auto">
-                                                    <div className="text-green-800 group-hover:text-white">
+                                                    <div className="text-white group-hover:text-white">
                                                         <VerifyFillIcon className="h-15 w-15" style={{ color: 'inherit' }}/>
                                                         
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center justify-center gap-2 mb-1" onClick={() => setIsVerifyPaymentModalOpen(true)}>
-                                                    <p className="text-zinc-500 group-hover:text-white text-sm">Verify Payment</p>
-                                                    <ArrowRightIcon className="h-5 w-5 text-green-600 group-hover:text-white" />
+                                                    <p className="text-white group-hover:text-white text-sm">Verify Payment</p>
+                                                    <ArrowRightIcon className="h-5 w-5 text-white group-hover:text-white" />
                                                 </div>
                                             </div>
                                         </div>

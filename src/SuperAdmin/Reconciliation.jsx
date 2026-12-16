@@ -53,6 +53,41 @@ const formatCurrency = (amount) => {
   );
 };
 
+// Safe metric extractors (handles primitive numbers, numeric strings, or backend objects like { count: 12, totalAmount: 450000 })
+const extractMetricCount = (val) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === "number") return Number.isFinite(val) ? val : undefined;
+  if (typeof val === "string") {
+    const cleaned = val.replace(/[^0-9-]+/g, "");
+    const n = parseInt(cleaned, 10);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (typeof val === "object") {
+    const c = val.count ?? val.totalCount ?? val.total ?? val.value;
+    if (c !== undefined && c !== null) {
+      return extractMetricCount(c);
+    }
+  }
+  return undefined;
+};
+
+const extractMetricAmount = (val) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === "number") return Number.isFinite(val) ? val : undefined;
+  if (typeof val === "string") {
+    const cleaned = val.replace(/[^0-9.-]+/g, "");
+    const n = parseFloat(cleaned);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (typeof val === "object") {
+    const a = val.totalAmount ?? val.amount ?? val.total ?? val.value;
+    if (a !== undefined && a !== null) {
+      return extractMetricAmount(a);
+    }
+  }
+  return undefined;
+};
+
 // Date timeframe evaluator
 const matchesTimeframe = (dateStr, timeframe) => {
   if (!dateStr) return false;
@@ -68,22 +103,22 @@ const matchesTimeframe = (dateStr, timeframe) => {
   const nowMonth = now.getMonth();
   const nowDate = now.getDate();
 
-  const normalized = (timeframe || "").toLowerCase().trim();
+  const normalized = (timeframe || "").toLowerCase().replace(/[\s_-]/g, "");
 
   if (normalized === "today") {
     return dYear === nowYear && dMonth === nowMonth && dDate === nowDate;
   }
-  if (normalized === "this month") {
+  if (normalized === "thismonth") {
     return dYear === nowYear && dMonth === nowMonth;
   }
-  if (normalized === "this year") {
+  if (normalized === "thisyear") {
     return dYear === nowYear;
   }
-  if (normalized === "mtd" || normalized.includes("month to date")) {
+  if (normalized === "mtd" || normalized.includes("monthtodate")) {
     const startOfMonth = new Date(nowYear, nowMonth, 1, 0, 0, 0, 0);
     return d >= startOfMonth && d <= now;
   }
-  if (normalized === "ytd" || normalized.includes("year to date")) {
+  if (normalized === "ytd" || normalized.includes("yeartodate")) {
     const startOfYear = new Date(nowYear, 0, 1, 0, 0, 0, 0);
     return d >= startOfYear && d <= now;
   }
@@ -169,7 +204,7 @@ const ClockIcon = ({ className = "w-3.5 h-3.5" }) => (
   </svg>
 );
 
-// --- Realistic Fallback Data with Varied Dates (Today, This Month, This Year) ---
+// --- Helper Functions ---
 const getTodayDateStr = () => {
   const d = new Date();
   const yyyy = d.getFullYear();
@@ -178,684 +213,78 @@ const getTodayDateStr = () => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const getRelativeDateStr = (daysAgo) => {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+// --- API Record Mappers ---
+const mapApiBill = (item, index) => {
+  const billId = item.billId || item.billNumber || item.id || item._id || `#OD${12589048 + index}`;
+  const name =
+    item.name ||
+    item.customerName ||
+    item.payerName ||
+    (item.user ? `${item.user.firstName || ""} ${item.user.lastName || ""}`.trim() : null) ||
+    item.customer ||
+    "Customer";
+  const payerId = item.payerId || item.payId || item.user?.payerId || item.customerId || "N-146567";
+  const service = item.service || item.serviceType || item.description || item.type || "Waste Bin Disposal";
+  const amount = parseFloat(item.amount ?? item.totalAmount ?? 0);
+  const date = item.date || item.createdAt || item.billDate || getTodayDateStr();
+  const dueDate = item.dueDate || item.due_date || "";
+  const status = item.status || "Pending";
+  const phoneNumber = item.phoneNumber || item.phone || item.user?.phone || item.user?.phoneNumber || "08012345678";
+  const address = item.address || item.user?.address || "Lagos, Nigeria";
+  const paymentItems = Array.isArray(item.paymentItems) && item.paymentItems.length > 0
+    ? item.paymentItems
+    : [{ description: service, amount }];
+
+  return {
+    id: item.id || item._id || index + 1,
+    sn: item.sn ?? index + 1,
+    billId,
+    name,
+    payerId,
+    service,
+    amount,
+    date,
+    dueDate,
+    status,
+    actionType: item.actionType || (status === "Pending" ? "pay" : "view"),
+    phoneNumber,
+    address,
+    paymentItems,
+  };
 };
 
-const INITIAL_PENDING_BILLS = [
-  {
-    id: 1,
-    sn: 1,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 20000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-14),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08033019822",
-    address: "14 Marina, Lagos Island, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 20000 }],
-  },
-  {
-    id: 2,
-    sn: 2,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 11250,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-7),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08022119933",
-    address: "22 Admiralty Way, Lekki Phase 1, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 11250 }],
-  },
-  {
-    id: 3,
-    sn: 3,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 20000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-20),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08055443322",
-    address: "Plot 1415 Adetokunbo Ademola St, VI, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 20000 }],
-  },
-  {
-    id: 4,
-    sn: 4,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 6000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-10),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08099887766",
-    address: "2 Chevron Drive, Lekki Peninsula, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 6000 }],
-  },
-  {
-    id: 5,
-    sn: 4,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 12600,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-5),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08077665544",
-    address: "5 Isaac John Street, GRA Ikeja, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 12600 }],
-  },
-  {
-    id: 6,
-    sn: 4,
-    billId: "#OD12589048",
-    name: "Olabankole Kolawole",
-    payerId: "N-146567",
-    service: "Waste Bin Disposal",
-    amount: 3500,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-15),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08011223344",
-    address: "Plot 84 Ajose Adeogun, Victoria Island, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal Service", amount: 3500 }],
-  },
-  // Additional records to support 5 pages (6 items per page = 30 records total)
-  {
-    id: 7,
-    sn: 7,
-    billId: "#OD12589049",
-    name: "Dangote Sugar Refinery Plc",
-    payerId: "N-146568",
-    service: "Commercial Waste Disposal",
-    amount: 85000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-14),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08033019822",
-    address: "14 Marina, Lagos Island, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 85000 }],
-  },
-  {
-    id: 8,
-    sn: 8,
-    billId: "#OD12589050",
-    name: "Adewale Babatunde",
-    payerId: "N-146569",
-    service: "Smart Bin Application",
-    amount: 45000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-7),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08022119933",
-    address: "22 Admiralty Way, Lekki Phase 1, Lagos",
-    paymentItems: [{ description: "Smart Bin Application", amount: 45000 }],
-  },
-  {
-    id: 9,
-    sn: 9,
-    billId: "#OD12589051",
-    name: "Eko Hotel & Suites",
-    payerId: "N-146570",
-    service: "Industrial Waste Management",
-    amount: 150000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-20),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08055443322",
-    address: "Plot 1415 Adetokunbo Ademola St, VI, Lagos",
-    paymentItems: [{ description: "Industrial Waste Management", amount: 150000 }],
-  },
-  {
-    id: 10,
-    sn: 10,
-    billId: "#OD12589052",
-    name: "Chevron Nigeria Limited",
-    payerId: "N-146571",
-    service: "Quarterly Sanitation Fee",
-    amount: 95000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-10),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08099887766",
-    address: "2 Chevron Drive, Lekki Peninsula, Lagos",
-    paymentItems: [{ description: "Quarterly Sanitation Fee", amount: 95000 }],
-  },
-  {
-    id: 11,
-    sn: 11,
-    billId: "#OD12589053",
-    name: "Folake Adeleke",
-    payerId: "N-146572",
-    service: "Residential Waste Pickup",
-    amount: 18000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-5),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08077665544",
-    address: "5 Isaac John Street, GRA Ikeja, Lagos",
-    paymentItems: [{ description: "Residential Waste Pickup", amount: 18000 }],
-  },
-  {
-    id: 12,
-    sn: 12,
-    billId: "#OD12589054",
-    name: "Zenith Bank Head Office",
-    payerId: "N-146573",
-    service: "Commercial Waste Disposal",
-    amount: 120000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(-15),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08011223344",
-    address: "Plot 84 Ajose Adeogun, Victoria Island, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 120000 }],
-  },
-  {
-    id: 13,
-    sn: 13,
-    billId: "#OD12589055",
-    name: "Chukwuma Obi",
-    payerId: "N-146574",
-    service: "Waste Bin Disposal",
-    amount: 25000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(30),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08033445566",
-    address: "18 Allen Avenue, Ikeja, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal", amount: 25000 }],
-  },
-  {
-    id: 14,
-    sn: 14,
-    billId: "#OD12589056",
-    name: "TotalEnergies Marketing Nigeria",
-    payerId: "N-146575",
-    service: "Industrial Waste Management",
-    amount: 210000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(45),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08022334455",
-    address: "4 Churchgate Street, Victoria Island, Lagos",
-    paymentItems: [{ description: "Industrial Waste Management", amount: 210000 }],
-  },
-  {
-    id: 15,
-    sn: 15,
-    billId: "#OD12589057",
-    name: "Landmark Beach Resort",
-    payerId: "N-146576",
-    service: "Commercial Waste Disposal",
-    amount: 75000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(75),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08099112233",
-    address: "Water Corporation Drive, VI, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 75000 }],
-  },
-  {
-    id: 16,
-    sn: 16,
-    billId: "#OD12589058",
-    name: "Olumide Bakare",
-    payerId: "N-146577",
-    service: "Residential Waste Pickup",
-    amount: 15000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(100),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08066554433",
-    address: "12 Bode Thomas Street, Surulere, Lagos",
-    paymentItems: [{ description: "Residential Waste Pickup", amount: 15000 }],
-  },
-  {
-    id: 17,
-    sn: 17,
-    billId: "#OD12589059",
-    name: "Ikeja City Mall Facility",
-    payerId: "N-146578",
-    service: "Commercial Waste Disposal",
-    amount: 180000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(20),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08034567891",
-    address: "Obafemi Awolowo Way, Alausa, Ikeja",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 180000 }],
-  },
-  {
-    id: 18,
-    sn: 18,
-    billId: "#OD12589060",
-    name: "Victoria Garden City HOA",
-    payerId: "N-146579",
-    service: "Estate Waste Clearance",
-    amount: 320000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(10),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08023456780",
-    address: "VGC Estate Office, Lekki-Epe Expressway",
-    paymentItems: [{ description: "Estate Waste Clearance", amount: 320000 }],
-  },
-  {
-    id: 19,
-    sn: 19,
-    billId: "#OD12589061",
-    name: "Bimbo Oloyede",
-    payerId: "N-146580",
-    service: "Waste Bin Disposal",
-    amount: 22000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(5),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08055667788",
-    address: "8 Glover Road, Ikoyi, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal", amount: 22000 }],
-  },
-  {
-    id: 20,
-    sn: 20,
-    billId: "#OD12589062",
-    name: "Kano Pillars Hotel Lagos",
-    payerId: "N-146581",
-    service: "Commercial Waste Disposal",
-    amount: 65000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(15),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08099881122",
-    address: "14 Airport Road, Ikeja, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 65000 }],
-  },
-  {
-    id: 21,
-    sn: 21,
-    billId: "#OD12589063",
-    name: "First Bank Nigeria Head Office",
-    payerId: "N-146582",
-    service: "Quarterly Sanitation Fee",
-    amount: 250000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(25),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08011224455",
-    address: "35 Marina, Lagos Island, Lagos",
-    paymentItems: [{ description: "Quarterly Sanitation Fee", amount: 250000 }],
-  },
-  {
-    id: 22,
-    sn: 22,
-    billId: "#OD12589064",
-    name: "Tayo Akinwunmi",
-    payerId: "N-146583",
-    service: "Residential Waste Pickup",
-    amount: 14000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(12),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08077889900",
-    address: "31 Adeola Odeku, Victoria Island, Lagos",
-    paymentItems: [{ description: "Residential Waste Pickup", amount: 14000 }],
-  },
-  {
-    id: 23,
-    sn: 23,
-    billId: "#OD12589065",
-    name: "Access Bank Tower Facility",
-    payerId: "N-146584",
-    service: "Commercial Waste Disposal",
-    amount: 140000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(18),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08033441122",
-    address: "14/15 Prince Alaba Oniru St, Oniru, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 140000 }],
-  },
-  {
-    id: 24,
-    sn: 24,
-    billId: "#OD12589066",
-    name: "Halima Danjuma",
-    payerId: "N-146585",
-    service: "Smart Bin Application",
-    amount: 45000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(8),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08066551133",
-    address: "10 Lugard Avenue, Ikoyi, Lagos",
-    paymentItems: [{ description: "Smart Bin Application", amount: 45000 }],
-  },
-  {
-    id: 25,
-    sn: 25,
-    billId: "#OD12589067",
-    name: "Nestle Waters Nigeria",
-    payerId: "N-146586",
-    service: "Industrial Waste Management",
-    amount: 380000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(30),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08022118844",
-    address: "Ilupeju Industrial Estate, Lagos",
-    paymentItems: [{ description: "Industrial Waste Management", amount: 380000 }],
-  },
-  {
-    id: 26,
-    sn: 26,
-    billId: "#OD12589068",
-    name: "Dr. Kemi Williams",
-    payerId: "N-146587",
-    service: "Residential Waste Pickup",
-    amount: 28000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(15),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08088992211",
-    address: "7 Bourdillon Road, Ikoyi, Lagos",
-    paymentItems: [{ description: "Residential Waste Pickup", amount: 28000 }],
-  },
-  {
-    id: 27,
-    sn: 27,
-    billId: "#OD12589069",
-    name: "Shoprite Palms Lekki",
-    payerId: "N-146588",
-    service: "Commercial Waste Disposal",
-    amount: 195000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(22),
-    status: "Pending",
-    actionType: "pay",
-    phoneNumber: "08099883344",
-    address: "Palms Shopping Mall, Lekki, Lagos",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 195000 }],
-  },
-  {
-    id: 28,
-    sn: 28,
-    billId: "#OD12589070",
-    name: "Kunle Ajayi",
-    payerId: "N-146589",
-    service: "Waste Bin Disposal",
-    amount: 16500,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(9),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08033221100",
-    address: "42 Toyin Street, Ikeja, Lagos",
-    paymentItems: [{ description: "Waste Bin Disposal", amount: 16500 }],
-  },
-  {
-    id: 29,
-    sn: 29,
-    billId: "#OD12589071",
-    name: "Radisson Blu Anchorage Hotel",
-    payerId: "N-146590",
-    service: "Hospitality Waste Management",
-    amount: 220000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(14),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08011998877",
-    address: "1A Ozumba Mbadiwe Ave, Victoria Island, Lagos",
-    paymentItems: [{ description: "Hospitality Waste Management", amount: 220000 }],
-  },
-  {
-    id: 30,
-    sn: 30,
-    billId: "#OD12589072",
-    name: "Biodun Shobanjo",
-    payerId: "N-146591",
-    service: "Residential Waste Pickup",
-    amount: 35000,
-    date: getTodayDateStr(),
-    dueDate: getRelativeDateStr(6),
-    status: "Pending",
-    actionType: "view",
-    phoneNumber: "08077112233",
-    address: "12 Alexander Road, Ikoyi, Lagos",
-    paymentItems: [{ description: "Residential Waste Pickup", amount: 35000 }],
-  },
-];
-
-const INITIAL_PAYMENTS = [
-  {
-    id: 1,
-    sn: 1,
-    paymentId: "PMT-2026-4421",
-    name: "Babajide Sanwo-Olu",
-    payerId: "PAY-77123",
-    service: "Waste Disposal Subscription",
-    amount: 125000,
-    date: getTodayDateStr(),
-    revenueSource: "Direct Collection",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08012345678",
-    address: "State House, Marina, Lagos",
-    transactionRef: "TXN-20261002-001",
-    paymentItems: [{ description: "Waste Disposal Subscription", amount: 125000 }],
-  },
-  {
-    id: 2,
-    sn: 2,
-    paymentId: "PMT-2026-4422",
-    name: "Guaranty Trust Bank PLC",
-    payerId: "PAY-33102",
-    service: "Smart Bin Purchase",
-    amount: 750000,
-    date: getTodayDateStr(),
-    revenueSource: "Corporate Invoicing",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08023456789",
-    address: "635 Akin Adesola St, Victoria Island, Lagos",
-    transactionRef: "TXN-20261002-002",
-    paymentItems: [{ description: "Smart Bin Units (x10)", amount: 750000 }],
-  },
-  {
-    id: 3,
-    sn: 3,
-    paymentId: "PMT-2026-4419",
-    name: "Femi Otedola",
-    payerId: "PAY-11942",
-    service: "Commercial Waste Disposal",
-    amount: 450000,
-    date: getRelativeDateStr(1),
-    revenueSource: "PSP Remittance",
-    paymentMethod: "Card",
-    status: "Successful",
-    phoneNumber: "08034567890",
-    address: "Queen's Drive, Ikoyi, Lagos",
-    transactionRef: "TXN-20261001-003",
-    paymentItems: [{ description: "Commercial Waste Disposal", amount: 450000 }],
-  },
-  {
-    id: 4,
-    sn: 4,
-    paymentId: "PMT-2026-4415",
-    name: "MTN Nigeria Communications",
-    payerId: "PAY-88201",
-    service: "Quarterly Sanitation Fee",
-    amount: 920000,
-    date: getRelativeDateStr(2),
-    revenueSource: "Corporate Invoicing",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08045678901",
-    address: "Golden Plaza, Falomo, Ikoyi, Lagos",
-    transactionRef: "TXN-20260930-004",
-    paymentItems: [{ description: "Quarterly Sanitation Fee", amount: 920000 }],
-  },
-  {
-    id: 5,
-    sn: 5,
-    paymentId: "PMT-2026-4402",
-    name: "Chioma Eze",
-    payerId: "PAY-55219",
-    service: "Wallet Funding",
-    amount: 50000,
-    date: getRelativeDateStr(12),
-    revenueSource: "Online Portal",
-    paymentMethod: "USSD",
-    status: "Successful",
-    phoneNumber: "08056789012",
-    address: "34 Ogunlana Drive, Surulere, Lagos",
-    transactionRef: "TXN-20260920-005",
-    paymentItems: [{ description: "Prepaid Waste Wallet Funding", amount: 50000 }],
-  },
-  {
-    id: 6,
-    sn: 6,
-    paymentId: "PMT-2026-4395",
-    name: "Oando Clean Energy",
-    payerId: "PAY-66418",
-    service: "Smart Bin Purchase",
-    amount: 600000,
-    date: getRelativeDateStr(20),
-    revenueSource: "Direct Collection",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08067890123",
-    address: "Ozumba Mbadiwe Ave, Victoria Island, Lagos",
-    transactionRef: "TXN-20260912-006",
-    paymentItems: [{ description: "Smart Bin Purchase (x8)", amount: 600000 }],
-  },
-  {
-    id: 7,
-    sn: 7,
-    paymentId: "PMT-2026-4380",
-    name: "Julius Berger Nigeria Plc",
-    payerId: "PAY-44019",
-    service: "Industrial Waste Management",
-    amount: 1450000,
-    date: getRelativeDateStr(40),
-    revenueSource: "Corporate Invoicing",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08078901234",
-    address: "Ijora Causeway, Ijora, Lagos",
-    transactionRef: "TXN-20260823-007",
-    paymentItems: [{ description: "Industrial Construction Waste Clearance", amount: 1450000 }],
-  },
-  {
-    id: 8,
-    sn: 8,
-    paymentId: "PMT-2026-4372",
-    name: "Kafayat Olatunji",
-    payerId: "PAY-99302",
-    service: "Waste Disposal Subscription",
-    amount: 35000,
-    date: getRelativeDateStr(65),
-    revenueSource: "Online Portal",
-    paymentMethod: "Card",
-    status: "Successful",
-    phoneNumber: "08089012345",
-    address: "8 Toyin Street, Ikeja, Lagos",
-    transactionRef: "TXN-20260729-008",
-    paymentItems: [{ description: "Subscription Renewal", amount: 35000 }],
-  },
-  {
-    id: 9,
-    sn: 9,
-    paymentId: "PMT-2026-4350",
-    name: "Flour Mills of Nigeria",
-    payerId: "PAY-88412",
-    service: "Commercial Waste Disposal",
-    amount: 580000,
-    date: getRelativeDateStr(95),
-    revenueSource: "PSP Remittance",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08090123456",
-    address: "1 Golden Penny Place, Wharf Road, Apapa, Lagos",
-    transactionRef: "TXN-20260629-009",
-    paymentItems: [{ description: "Commercial Waste Fee", amount: 580000 }],
-  },
-  {
-    id: 10,
-    sn: 10,
-    paymentId: "PMT-2026-4320",
-    name: "Nestle Nigeria Plc",
-    payerId: "PAY-22108",
-    service: "Sanitation Clearance",
-    amount: 380000,
-    date: getRelativeDateStr(130),
-    revenueSource: "Direct Collection",
-    paymentMethod: "Bank Transfer",
-    status: "Successful",
-    phoneNumber: "08011224455",
-    address: "22/24 Industrial Avenue, Ilupeju, Lagos",
-    transactionRef: "TXN-20260525-010",
-    paymentItems: [{ description: "Annual Sanitation Clearance", amount: 380000 }],
-  },
-];
+const mapApiPayment = (item, index) => ({
+  id: item.id || item._id || index + 1,
+  sn: item.sn ?? index + 1,
+  paymentId: item.paymentId || item.transactionRef || item.ref || `PMT-2026-${4400 + index}`,
+  name: item.name || item.customerName || item.payerName || item.customer || "Customer",
+  payerId: item.payerId || item.payId || "PAY-10023",
+  service: item.service || item.serviceType || item.description || "Waste Management Bill",
+  amount: parseFloat(item.amount ?? item.totalAmount ?? 0),
+  date: item.date || item.createdAt || item.paymentDate || getTodayDateStr(),
+  revenueSource: item.revenueSource || "Online Portal",
+  paymentMethod: item.paymentMethod || "Bank Transfer",
+  status: item.status || "Successful",
+  phoneNumber: item.phoneNumber || item.phone || "08012345678",
+  address: item.address || "Lagos, Nigeria",
+  transactionRef: item.transactionRef || `TXN-20260901-00${index + 1}`,
+  paymentItems: Array.isArray(item.paymentItems) && item.paymentItems.length > 0
+    ? item.paymentItems
+    : [{ description: item.service || "Payment Service", amount: parseFloat(item.amount ?? 0) }],
+});
 
 // --- Dropdown Card Filter Options ---
 const CARD_FILTER_OPTIONS = [
-  { label: "This month", value: "this month" },
+  { label: "This month", value: "thismonth" },
   { label: "Today", value: "today" },
-  { label: "This year", value: "this year" },
+  { label: "This year", value: "thisyear" },
 ];
 
 // --- Table Time Filters (under Export button) ---
 const TABLE_TIME_FILTERS = [
   { label: "Today", value: "today" },
-  { label: "This month", value: "this month" },
-  { label: "This Year", value: "this year" },
+  { label: "This month", value: "thismonth" },
+  { label: "This Year", value: "thisyear" },
   { label: "MTD", value: "mtd" },
   { label: "YTD", value: "ytd" },
 ];
@@ -867,17 +296,19 @@ export default function Reconciliation() {
   const [activeTab, setActiveTab] = useState("Pending bills");
 
   // Raw Data State
-  const [billsData, setBillsData] = useState(INITIAL_PENDING_BILLS);
-  const [paymentsData, setPaymentsData] = useState(INITIAL_PAYMENTS);
+  const [billsData, setBillsData] = useState([]);
+  const [paymentsData, setPaymentsData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [serverMetrics, setServerMetrics] = useState(null);
 
   // Individual Card Filter States (Dropdown at top-right of each card)
-  const [unpaidBillsFilter, setUnpaidBillsFilter] = useState("this month");
-  const [unpaidAmountFilter, setUnpaidAmountFilter] = useState("this month");
-  const [paymentMadeFilter, setPaymentMadeFilter] = useState("this month");
+  const [unpaidBillsFilter, setUnpaidBillsFilter] = useState("thismonth");
+  const [unpaidAmountFilter, setUnpaidAmountFilter] = useState("thismonth");
+  const [paymentMadeFilter, setPaymentMadeFilter] = useState("thismonth");
 
-  // Search Bar State
+  // Search Bar State & Debounce
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
   // Table Time Filter State (Under Export data button)
   const [activeTimeFilter, setActiveTimeFilter] = useState("mtd");
@@ -890,7 +321,9 @@ export default function Reconciliation() {
   // Sorting & Pagination State
   const [sortConfig, setSortConfig] = useState({ key: "date", direction: "desc" });
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(6);
+  const [pageSize, setPageSize] = useState(10);
+  const [serverTotalPages, setServerTotalPages] = useState(null);
+  const [serverTotal, setServerTotal] = useState(null);
 
   // Toast / Notification
   const [toast, setToast] = useState({ show: false, message: "", type: "info" });
@@ -913,88 +346,259 @@ export default function Reconciliation() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Fetch data from backend with fallback
+  // Debounce search term
   useEffect(() => {
-    let isMounted = true;
-    const loadData = async () => {
-      try {
-        setLoading(true);
-        // Attempt to fetch bills
-        try {
-          const billsRes = await api.get("/lawma/superadmins/reconciliation/bills");
-          const fetchedBills = billsRes?.data?.data ?? billsRes?.data;
-          if (Array.isArray(fetchedBills) && fetchedBills.length > 0 && isMounted) {
-            setBillsData(fetchedBills);
-          }
-        } catch {
-          // Keep rich mock data if endpoint returns 404/not available
-        }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-        // Attempt to fetch payments
-        try {
-          const paymentsRes = await api.get("/lawma/superadmins/reconciliation/payments");
-          const fetchedPayments = paymentsRes?.data?.data ?? paymentsRes?.data;
-          if (Array.isArray(fetchedPayments) && fetchedPayments.length > 0 && isMounted) {
-            setPaymentsData(fetchedPayments);
-          }
-        } catch {
-          // Keep rich mock data if endpoint returns 404/not available
-        }
-      } finally {
-        if (isMounted) setLoading(false);
+  // Fetch reconciliation summary & data from backend: GET /api/v1/lawma/reconciliation/summary & GET /api/v1/lawma/reconciliation/pending-bills
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const currentYear = new Date().getFullYear();
+      const params = {
+        filter: activeTimeFilter,
+        year: currentYear,
+        page: currentPage,
+        limit: pageSize,
+      };
+      if (debouncedSearch && debouncedSearch.trim()) {
+        params.search = debouncedSearch.trim();
       }
-    };
 
+      // 1. Fetch Summary for Card Metrics
+      const summaryPromise = api.get("/lawma/reconciliation/summary", { params }).catch((err) => {
+        console.warn("Could not load reconciliation summary:", err);
+        return null;
+      });
+
+      // 2. Fetch Pending Bills when on "Pending bills" tab: GET /api/v1/lawma/reconciliation/pending-bills
+      const pendingBillsPromise = activeTab === "Pending bills"
+        ? api.get("/lawma/reconciliation/pending-bills", { params }).catch((err) => {
+            console.warn("Could not load pending bills:", err);
+            return null;
+          })
+        : Promise.resolve(null);
+
+      const [summaryRes, pendingBillsRes] = await Promise.all([summaryPromise, pendingBillsPromise]);
+
+      // Handle Summary Data (Card Metrics)
+      if (summaryRes?.data) {
+        const payload = summaryRes.data.data ?? summaryRes.data ?? {};
+        const unpaidBillsObj = typeof payload?.unpaidBills === "object" && payload?.unpaidBills !== null ? payload.unpaidBills : null;
+        const unpaidBillsRaw = payload?.unpaidBills;
+        const unpaidBillsSummary = payload?.summary?.unpaidBills;
+        const revenueObj = typeof payload?.revenue === "object" && payload?.revenue !== null ? payload.revenue : null;
+
+        const countCandidate =
+          payload?.unpaidBillsCount ??
+          unpaidBillsObj?.count ??
+          unpaidBillsObj?.totalCount ??
+          unpaidBillsObj?.total ??
+          unpaidBillsObj?.value ??
+          (typeof unpaidBillsRaw === "number" || typeof unpaidBillsRaw === "string" ? unpaidBillsRaw : undefined) ??
+          payload?.totalUnpaidBills ??
+          payload?.pendingBillsCount ??
+          payload?.summary?.unpaidBillsCount ??
+          payload?.summary?.unpaidBills?.count ??
+          (typeof unpaidBillsSummary === "number" || typeof unpaidBillsSummary === "string" ? unpaidBillsSummary : undefined) ??
+          payload?.operationalMetrics?.unpaidBillsCount;
+
+        const amountCandidate =
+          payload?.unpaidBillsAmount ??
+          unpaidBillsObj?.totalAmount ??
+          unpaidBillsObj?.amount ??
+          payload?.amountOfUnpaidBills ??
+          payload?.totalUnpaidAmount ??
+          payload?.pendingAmount ??
+          payload?.summary?.unpaidBillsAmount ??
+          payload?.summary?.unpaidBills?.totalAmount ??
+          payload?.summary?.unpaidBills?.amount ??
+          payload?.summary?.amountOfUnpaidBills ??
+          payload?.summary?.totalUnpaidAmount;
+
+        const paymentMadeCandidate =
+          payload?.paymentMade ??
+          payload?.paymentMadeAmount ??
+          payload?.totalPaymentMade ??
+          payload?.totalPayments ??
+          payload?.paidAmount ??
+          revenueObj?.total ??
+          revenueObj?.totalRevenue ??
+          payload?.totals?.totalRevenue ??
+          payload?.summary?.paymentMade ??
+          payload?.summary?.paymentMadeAmount ??
+          payload?.summary?.totalPaymentMade;
+
+        const binPurchaseCandidate =
+          payload?.binPurchase ??
+          payload?.binPurchaseAmount ??
+          revenueObj?.binPurchase ??
+          payload?.smartBinRevenue ??
+          payload?.summary?.binPurchase ??
+          payload?.summary?.binPurchaseAmount ??
+          payload?.summary?.smartBinRevenue;
+
+        const wasteDisposalCandidate =
+          payload?.wasteDisposal ??
+          payload?.wasteDisposalAmount ??
+          revenueObj?.wasteDisposal ??
+          payload?.wasteRevenue ??
+          payload?.summary?.wasteDisposal ??
+          payload?.summary?.wasteDisposalAmount ??
+          payload?.summary?.wasteRevenue;
+
+        const extractedMetrics = {
+          unpaidBillsCount: extractMetricCount(countCandidate),
+          unpaidBillsAmount: extractMetricAmount(amountCandidate),
+          paymentMade: extractMetricAmount(paymentMadeCandidate),
+          binPurchase: extractMetricAmount(binPurchaseCandidate),
+          wasteDisposal: extractMetricAmount(wasteDisposalCandidate),
+        };
+
+        if (Object.values(extractedMetrics).some((v) => v !== undefined)) {
+          setServerMetrics(extractedMetrics);
+        }
+
+        // Extract Payments if present in payload
+        const rawPayments =
+          Array.isArray(payload?.payments) ? payload.payments
+          : Array.isArray(payload?.paidBills) ? payload.paidBills
+          : Array.isArray(payload?.transactions) ? payload.transactions
+          : null;
+
+        if (rawPayments && rawPayments.length > 0) {
+          setPaymentsData(rawPayments.map(mapApiPayment));
+        }
+
+        // If not on pending bills tab and summary has bills data
+        if (activeTab !== "Pending bills") {
+          const rawBills =
+            Array.isArray(payload?.items) ? payload.items
+            : Array.isArray(payload?.bills) ? payload.bills
+            : Array.isArray(payload?.pendingBills) ? payload.pendingBills
+            : Array.isArray(payload?.records) ? payload.records
+            : Array.isArray(payload?.data) ? payload.data
+            : null;
+
+          if (rawBills && rawBills.length > 0) {
+            setBillsData(rawBills.map(mapApiBill));
+          }
+        }
+      }
+
+      // Handle Dedicated Pending Bills Response: GET /api/v1/lawma/reconciliation/pending-bills
+      if (pendingBillsRes?.data) {
+        const pbPayload = pendingBillsRes.data.data ?? pendingBillsRes.data ?? {};
+        const rawBills =
+          Array.isArray(pbPayload?.items) ? pbPayload.items
+          : Array.isArray(pbPayload?.bills) ? pbPayload.bills
+          : Array.isArray(pbPayload?.pendingBills) ? pbPayload.pendingBills
+          : Array.isArray(pbPayload?.records) ? pbPayload.records
+          : Array.isArray(pbPayload?.data) ? pbPayload.data
+          : Array.isArray(pbPayload) ? pbPayload
+          : null;
+
+        if (rawBills) {
+          setBillsData(rawBills.map(mapApiBill));
+        }
+
+        // Pagination metadata
+        const paging = pbPayload?.paging || pbPayload?.pagination || pbPayload?.meta || {};
+        const total =
+          paging.total ??
+          paging.totalCount ??
+          pbPayload?.total ??
+          pbPayload?.totalRecords ??
+          pbPayload?.totalCount;
+
+        if (total !== undefined && total !== null) {
+          setServerTotal(Number(total));
+          const pages =
+            paging.pages ??
+            paging.totalPages ??
+            pbPayload?.totalPages ??
+            Math.max(1, Math.ceil(total / pageSize));
+          setServerTotalPages(pages);
+        }
+      } else if (activeTab === "Pending bills" && summaryRes?.data) {
+        // Fallback: If pending-bills endpoint didn't return data, check if summary payload has bills
+        const payload = summaryRes.data.data ?? summaryRes.data ?? {};
+        const rawBills =
+          Array.isArray(payload?.items) ? payload.items
+          : Array.isArray(payload?.bills) ? payload.bills
+          : Array.isArray(payload?.pendingBills) ? payload.pendingBills
+          : Array.isArray(payload?.records) ? payload.records
+          : Array.isArray(payload?.data) ? payload.data
+          : null;
+
+        if (rawBills && rawBills.length > 0) {
+          setBillsData(rawBills.map(mapApiBill));
+        }
+      }
+    } catch (err) {
+      console.warn("Could not load reconciliation data from server:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeTimeFilter, debouncedSearch, currentPage, pageSize, activeTab]);
+
+  useEffect(() => {
     loadData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  }, [loadData]);
 
   // Reset pagination on search or filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, activeTimeFilter, activeTab]);
+  }, [debouncedSearch, activeTimeFilter, activeTab]);
 
   // --- Dynamic Card Metrics Computation ---
   // Card 1: Unpaid bills count
   const unpaidBillsCount = useMemo(() => {
-    if (unpaidBillsFilter === "this month") return 1240;
-    if (unpaidBillsFilter === "today") return 42;
-    if (unpaidBillsFilter === "this year") return 14850;
-    return billsData.length;
-  }, [unpaidBillsFilter, billsData]);
+    if (serverMetrics?.unpaidBillsCount !== undefined && serverMetrics?.unpaidBillsCount !== null) {
+      return extractMetricCount(serverMetrics.unpaidBillsCount) ?? 0;
+    }
+    const matchingBills = billsData.filter((b) => matchesTimeframe(b.date, unpaidBillsFilter));
+    return matchingBills.length;
+  }, [unpaidBillsFilter, serverMetrics, billsData]);
 
   // Card 2: Amount of unpaid bills
   const unpaidBillsAmount = useMemo(() => {
-    if (unpaidAmountFilter === "this month") return 30000;
-    if (unpaidAmountFilter === "today") return 2400;
-    if (unpaidAmountFilter === "this year") return 360000;
-    return 30000;
-  }, [unpaidAmountFilter]);
+    if (serverMetrics?.unpaidBillsAmount !== undefined && serverMetrics?.unpaidBillsAmount !== null) {
+      return extractMetricAmount(serverMetrics.unpaidBillsAmount) ?? 0;
+    }
+    const matchingBills = billsData.filter((b) => matchesTimeframe(b.date, unpaidAmountFilter));
+    return matchingBills.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+  }, [unpaidAmountFilter, serverMetrics, billsData]);
 
   // Card 3: Payment made
   const paymentMadeAmount = useMemo(() => {
-    if (paymentMadeFilter === "this month") return 30000;
-    if (paymentMadeFilter === "today") return 5000;
-    if (paymentMadeFilter === "this year") return 1250000;
-    return 30000;
-  }, [paymentMadeFilter]);
+    if (serverMetrics?.paymentMade !== undefined && serverMetrics?.paymentMade !== null) {
+      return extractMetricAmount(serverMetrics.paymentMade) ?? 0;
+    }
+    const matchingPayments = paymentsData.filter((p) => matchesTimeframe(p.date, paymentMadeFilter));
+    return matchingPayments.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+  }, [paymentMadeFilter, serverMetrics, paymentsData]);
 
   // Card 3 Sub-metrics: Bin Purchase & Waste disposal
   const binPurchaseAmount = useMemo(() => {
-    if (paymentMadeFilter === "this month") return "₦850k";
-    if (paymentMadeFilter === "today") return "₦50k";
-    if (paymentMadeFilter === "this year") return "₦8.5m";
-    return "₦850k";
-  }, [paymentMadeFilter]);
+    if (serverMetrics?.binPurchase !== undefined && serverMetrics?.binPurchase !== null) {
+      const val = extractMetricAmount(serverMetrics.binPurchase) ?? 0;
+      return formatCurrency(val);
+    }
+    return "₦0.00";
+  }, [serverMetrics]);
 
   const wasteDisposalAmount = useMemo(() => {
-    if (paymentMadeFilter === "this month") return "₦150k";
-    if (paymentMadeFilter === "today") return "₦10k";
-    if (paymentMadeFilter === "this year") return "₦1.5m";
-    return "₦150k";
-  }, [paymentMadeFilter]);
+    if (serverMetrics?.wasteDisposal !== undefined && serverMetrics?.wasteDisposal !== null) {
+      const val = extractMetricAmount(serverMetrics.wasteDisposal) ?? 0;
+      return formatCurrency(val);
+    }
+    return "₦0.00";
+  }, [serverMetrics]);
 
   // --- Active Table Data Filtering & Sorting ---
   const currentRawData = useMemo(() => {
@@ -1012,7 +616,6 @@ export default function Reconciliation() {
     // 2. Search query filter
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
-      // Also clean search for numeric matching (e.g. without comma/symbol)
       const cleanQ = q.replace(/[₦,.\s]/g, "");
 
       result = result.filter((row) => {
@@ -1072,11 +675,15 @@ export default function Reconciliation() {
   }, [currentRawData, activeTimeFilter, searchTerm, sortConfig]);
 
   // Pagination calculation
-  const totalPages = Math.max(1, Math.ceil(filteredData.length / pageSize));
+  const isServerPaginated = serverTotal !== null && serverTotal > billsData.length;
+  const totalPages = serverTotalPages ?? Math.max(1, Math.ceil(filteredData.length / pageSize));
   const paginatedData = useMemo(() => {
+    if (isServerPaginated) {
+      return filteredData;
+    }
     const start = (currentPage - 1) * pageSize;
     return filteredData.slice(start, start + pageSize);
-  }, [filteredData, currentPage, pageSize]);
+  }, [filteredData, currentPage, pageSize, isServerPaginated]);
 
   // Handle column header sort
   const handleSort = (key) => {
@@ -1114,9 +721,13 @@ export default function Reconciliation() {
           paymentMethod: "Pending Payment",
           status: row.status || "Pending",
         };
-        localStorage.setItem("paymentId", row.billId);
+        const idToStore = row.billId || row.id;
+        localStorage.setItem("billId", idToStore);
+        localStorage.setItem("paymentId", row.payerId || idToStore);
         localStorage.setItem("paymentData", JSON.stringify(billData));
-        navigate("/bills-receipt");
+        navigate(`/bills-receipt?billId=${encodeURIComponent(idToStore)}`, {
+          state: { billId: idToStore, billData },
+        });
       } else {
         const paymentData = {
           recipientName: row.name,
@@ -1433,7 +1044,7 @@ export default function Reconciliation() {
 
                 <div className="mt-4">
                   <div className="text-3xl lg:text-4xl font-bold text-[#007836] tracking-tight">
-                    {unpaidBillsCount.toLocaleString()}
+                    {(Number(unpaidBillsCount) || 0).toLocaleString()}
                   </div>
                 </div>
               </div>
@@ -1464,7 +1075,7 @@ export default function Reconciliation() {
 
                 <div className="mt-4">
                   <div className="text-3xl lg:text-4xl font-bold text-[#007836] tracking-tight">
-                    ₦{unpaidBillsAmount.toLocaleString()}
+                    ₦{(Number(unpaidBillsAmount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                 </div>
               </div>
@@ -1495,7 +1106,7 @@ export default function Reconciliation() {
 
                 <div className="mt-4 flex items-end justify-between gap-4">
                   <div className="text-3xl lg:text-4xl font-bold text-[#007836] tracking-tight">
-                    ₦{paymentMadeAmount.toLocaleString()}
+                    ₦{(Number(paymentMadeAmount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   <div className="flex items-center gap-6 pb-0.5">
                     <div>

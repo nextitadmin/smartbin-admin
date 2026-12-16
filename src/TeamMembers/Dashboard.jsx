@@ -4,7 +4,7 @@ import Sidebar from "../components/TeamMembers/Sidebar";
 import Topbar from "../components/TeamMembers/Topbar";
 
 
-import api from "../api/apiConfig";
+import { orderService } from "../services/orderService";
 
 // --- SVG ICONS ---
 // Using raw SVG for icons as requested.
@@ -178,21 +178,22 @@ export default function App() {
         const fetchData = async () => {
             setIsLoading(true);
             try {
-                const { data } = await api.get('/corporate/orders');
-                const rawOrders = Array.isArray(data) ? data : data?.data || [];
+                // Same source as Team Members > Order Management: GET /lawma/smartbin-partners/order-management
+                const data = await orderService.getAllOrders(1, 10);
+                const rawOrders = Array.isArray(data?.records) ? data.records : Array.isArray(data) ? data : [];
                 const mappedOrders = rawOrders.map((o, idx) => ({
                     id: o._id || o.id || idx + 1,
-                    orderId: o.orderId || o.applicationId || o._id || `#${idx + 1}`,
-                    name: o.customer?.name || o.name || 'N/A',
-                    phone: o.customer?.phone || o.phone || 'N/A',
-                    lga: o.customer?.lga || o.lga || 'N/A',
+                    orderId: o.orderId || o.applicationId || o._id || o.id || `#${idx + 1}`,
+                    name: o.customerName || o.customer?.name || o.name || 'N/A',
+                    phone: o.phoneNumber || o.customer?.phone || o.phone || 'N/A',
+                    lga: o.lga || o.customer?.lga || 'N/A',
                     date: o.date || (o.createdAt ? new Date(o.createdAt).toLocaleDateString() : 'N/A'),
                     status: o.status || 'Pending'
                 }));
                 setOrders(mappedOrders);
                 setStats({
-                    totalOrders: mappedOrders.length,
-                    totalDelivered: mappedOrders.filter(o => o.status === 'Delivered').length,
+                    totalOrders: Number(data?.paging?.total) || mappedOrders.length,
+                    totalDelivered: mappedOrders.filter(o => String(o.status).toLowerCase() === 'delivered').length,
                     amountGenerated: 0
                 });
             } catch (error) {

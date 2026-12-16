@@ -7,6 +7,8 @@ export default function Auth() {
   const [showPassword, setShowPassword] = useState(false);
   const [notification, setNotification] = useState(null);
   const [startLogin, setStartLogin] = useState(false);
+  // Error shown as text under the Login button (stays until the user edits the form or retries)
+  const [loginError, setLoginError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -38,6 +40,7 @@ export default function Auth() {
 
 
   const handleChange = (e) => {
+    setLoginError("");
     setForm({
       ...form,
       [e.target.name]: e.target.value,
@@ -66,6 +69,7 @@ export default function Auth() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setStartLogin(true);
+    setLoginError("");
 
     const loginEndpoints = {
       SuperAdmin: "/lawma/auth/login",
@@ -80,6 +84,8 @@ export default function Auth() {
     const url = loginEndpoints[form.userType];
 
     if (!url) {
+      setStartLogin(false);
+      setLoginError("Invalid user type");
       setNotification({ type: "error", message: "Invalid user type" });
       return;
     }
@@ -93,17 +99,18 @@ export default function Auth() {
         navigate("/confirm");
       } else {
         setStartLogin(false);
-        setNotification({
-          type: "error",
-          message: data.message || "Wrong email or password",
-        });
+        const message = data.message || "Wrong email or password";
+        setLoginError(message);
+        setNotification({ type: "error", message });
       }
     } catch (error) {
       setStartLogin(false);
-      setNotification({
-        type: "error",
-        message: error.response.data.message || "Wrong email or password",
-      });
+      // No response means the request never reached the server (offline, CORS, server down)
+      const message = error.response
+        ? error.response.data?.message || "Wrong email or password"
+        : "Could not reach the server. Check your connection and try again.";
+      setLoginError(message);
+      setNotification({ type: "error", message });
       console.error("Error during login", error);
     }
   };
@@ -279,6 +286,12 @@ export default function Auth() {
             >
               {startLogin ? "Logging in..." : "Login"}
             </button>
+
+            {loginError && (
+              <p role="alert" className="-mt-2 mb-4 text-sm text-red-600">
+                {loginError}
+              </p>
+            )}
 
             {/* Forgot password */}
             <NavLink to="/resetpassword">

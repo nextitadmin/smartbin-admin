@@ -80,7 +80,7 @@ const WasteReports = () => {
             }
             const reportId = typeof wasteData === 'object' && wasteData !== null ? (wasteData.id ?? wasteData.s_n ?? wasteData.reportId) : wasteData;
 
-            const { data } = await api.get(`/corporate/reports/${reportId}`);
+            const { data } = await api.get(`/lawma/admin/reports/${reportId}`);
             if (data.success) {
                 const pickupArray = data.data?.data?.pickups || [];
                 const reportsData = pickupArray.map((item, index) => ({

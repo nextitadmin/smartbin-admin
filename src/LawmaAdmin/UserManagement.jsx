@@ -75,41 +75,48 @@ const UserManagement = () => {
       const pageSize = paginationData.size;
       
       const { data } = await api.get(`admin/users?page=${currentPage}&size=${pageSize}`);
-      // Extract users from allUsers property
-      const items = Array.isArray(data?.allUsers) ? data.allUsers : [];
-      
+      // The users list may be top-level or wrapped in `data` (e.g. { success, data: { allUsers, paging } })
+      const inner = data?.data && !Array.isArray(data.data) ? data.data : {};
+      const items = [
+        data?.allUsers, inner?.allUsers, data?.users, inner?.users,
+        inner?.data, data?.data, data,
+      ].find(Array.isArray) || [];
+
       // Handle pagination data
-      const pagination = data?.paging || {};
-      
+      const pagination = data?.paging || inner?.paging || data?.meta || inner?.meta || data?.pagination || inner?.pagination || {};
+
       const reportList = items.map((item, index) => ({
-        id: item.userId || `user-${index}`,
-        name: item.name || '',
-        userId: item.userId || '',
+        id: item.userId || item._id || item.id || `user-${index}`,
+        name: item.name || item.fullName || [item.firstName, item.lastName].filter(Boolean).join(' ') || '',
+        userId: item.userId || item._id || item.id || '',
         email: item.email || 'N/A',
         lga: item.lga || 'N/A',
-        userType: item.userType || '',
+        userType: item.userType || item.customerType || item.role || '',
         pspCompany: item.pspCompany || 'N/A',
         status: item.status || 'Active',
-        phone: item.phone || 'N/A',
+        phone: item.phone || item.phoneNumber || item.phone_number || 'N/A',
         address: item.address || 'N/A',
         subscription: item.subscription || 'N/A',
         lastLogin: item.lastLogin || 'N/A',
         expiration: item.expiration || 'N/A',
-        date: item.createdAt || new Date().toISOString()
+        date: item.createdAt || item.dateAdded || new Date().toISOString()
       }));
       setReports(reportList);
-      
+
       // Update pagination state
-      if (pagination.total) {
+      const total = Number(pagination.total ?? pagination.totalCount ?? pagination.totalRecords ?? 0);
+      if (total) {
+        const size = Number(pagination.size ?? pagination.limit ?? pageSize) || pageSize;
         setPaginationData({
-          page: pagination.page || 1,
-          pages: pagination.pages || 1,
-          size: pagination.size || 10,
-          total: pagination.total || 0
+          page: Number(pagination.page ?? pagination.currentPage ?? currentPage) || 1,
+          pages: Number(pagination.pages ?? pagination.totalPages ?? Math.ceil(total / size)) || 1,
+          size,
+          total
         });
       }
     } catch (error) {
-      console.error('Error fetching reports:', error);
+      console.error('Error fetching users:', error);
+      setReports([]);
     } finally {
       setIsLoading(false);
     }
@@ -229,7 +236,7 @@ const UserManagement = () => {
     return value;
   }
 
-  const fetchUserDetails = async (userId, userType) => {
+  const fetchUserDetails = async (userId, userType, fallback = {}) => {
     try {
       setIsLoadingUserDetails(true);
       
@@ -262,7 +269,10 @@ const UserManagement = () => {
       for (const endpoint of endpoints) {
         try {
           const response = await api.get(endpoint.url);
-          data = response.data;
+          const body = response.data;
+          // Unwrap { success, data: {...} } (and { data: { user: {...} } }) responses
+          const unwrapped = body?.data && typeof body.data === 'object' && !Array.isArray(body.data) ? body.data : body;
+          data = unwrapped?.user && typeof unwrapped.user === 'object' ? { ...unwrapped, ...unwrapped.user } : unwrapped;
           break; // If successful, break out of the loop
         } catch (error) {
           lastError = error;
@@ -274,22 +284,25 @@ const UserManagement = () => {
         throw lastError || new Error('All endpoints failed');
       }
       
-      // Process the user details data
+      // Process the user details data; fall back to the table row for anything missing
+      const pick = (value, rowValue, empty = 'N/A') =>
+        value || (rowValue && rowValue !== 'N/A' ? rowValue : empty);
+      const fullName = data.name || data.fullName || [data.firstName, data.lastName].filter(Boolean).join(' ');
       const userDetailsData = {
-        id: data.userId || data.id || userId,
-        name: data.name || '',
-        userId: data.userId || data.id || '',
-        email: data.email || 'N/A',
-        lga: data.lga || 'N/A',
-        userType: data.userType || data.customerType || userType, // Preserve original userType
-        pspCompany: data.pspCompany || 'N/A',
-        status: data.status || 'Active',
-        phone: data.phone || data.phoneNumber || 'N/A',
-        address: data.address || 'N/A',
-        subscription: data.subscription || 'N/A',
-        lastLogin: data.lastLogin || 'N/A',
-        expiration: data.expiration || 'N/A',
-        date: data.createdAt || data.dateAdded || new Date().toISOString(),
+        id: data.userId || data._id || data.id || userId,
+        name: pick(fullName, fallback.name, ''),
+        userId: data.userId || data._id || data.id || userId,
+        email: pick(data.email, fallback.email),
+        lga: pick(data.lga, fallback.lga),
+        userType: userType || data.userType || data.customerType, // Keep the row's type so the right modal stays open
+        pspCompany: pick(data.pspCompany, fallback.pspCompany),
+        status: pick(data.status, fallback.status, 'Active'),
+        phone: pick(data.phone || data.phoneNumber || data.phone_number, fallback.phone),
+        address: pick(data.address, fallback.address),
+        subscription: pick(data.subscription, fallback.subscription),
+        lastLogin: pick(data.lastLogin, fallback.lastLogin),
+        expiration: pick(data.expiration, fallback.expiration),
+        date: data.createdAt || data.dateAdded || fallback.date || new Date().toISOString(),
         // Additional fields that might be specific to user types
         registrationNumber: data.registrationNumber || '',
         companyName: data.companyName || 'N/A',
@@ -321,12 +334,13 @@ const UserManagement = () => {
   const handleViewDetails = async (report) => {
     // Set the selected user and open verification modal for viewing
     setSelectedUser(report);
+    setUserDetails(null);
     setIsViewingDetails(true);
     setVerificationModal(true);
     
     // Fetch detailed user data from the API with user type
     try {
-      const detailedUserData = await fetchUserDetails(report.userId, report.userType);
+      const detailedUserData = await fetchUserDetails(report.userId, report.userType, report);
       if (detailedUserData) {
         setSelectedUser(detailedUserData);
       }

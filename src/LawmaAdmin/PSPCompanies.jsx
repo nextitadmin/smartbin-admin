@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../components/LawmaAdmin/Sidebar";
 import Topbar from "../components/LawmaAdmin/Topbar";
 import { SearchIcon, ArrowLeftIcon } from "../components/icons";
-import { addMember, fetchMembers, activateMember, deactivateMember } from "../api/pspApi";
+import { addMember, fetchMembers, activateMember, deactivateMember, removeMember, fetchPSPRoles } from "../api/pspApi";
 import PSPCompaniesSkeletonLoader from "../components/PSPCompaniesSkeletonLoader";
 
 // --- SVG Icon Components (Raw SVG from Heroicons) ---
@@ -126,7 +126,7 @@ export default function App() {
   const [showFailureModal, setShowFailureModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
-  const [actionType, setActionType] = useState(null); // 'activate' or 'deactivate'
+  const [actionType, setActionType] = useState(null); // 'activate', 'deactivate' or 'remove'
   const [successAction, setSuccessAction] = useState(null); // Track which action succeeded
 
   // Fetch data on component mount
@@ -208,7 +208,7 @@ export default function App() {
         name: newMemberData.name,
         email: newMemberData.email,
         phone_number: newMemberData.phone,
-        // company_name: selectedPsp?.companyName || newMemberData.company
+        role: newMemberData.role,
       };
 
       const addResponse = await addMember(selectedPsp?.id, payload);
@@ -291,18 +291,26 @@ export default function App() {
     setShowConfirmModal(true);
   };
 
+  const handleRemoveMember = (member) => {
+    setSelectedMember(member);
+    setActionType('remove');
+    setShowConfirmModal(true);
+  };
+
   const confirmAction = async () => {
     if (!selectedMember || !actionType) return;
 
     console.log('Confirming action:', { actionType, selectedMember, memberId: selectedMember.id });
 
     try {
-      if (actionType === 'activate') {
+      if (actionType === 'remove') {
+        await removeMember(selectedMember.id, selectedPsp?.id);
+      } else if (actionType === 'activate') {
         console.log('Calling activateMember with ID:', selectedMember.id);
-        await activateMember(selectedMember.id);
+        await activateMember(selectedMember.id, selectedPsp?.id);
       } else {
         console.log('Calling deactivateMember with ID:', selectedMember.id);
-        await deactivateMember(selectedMember.id);
+        await deactivateMember(selectedMember.id, selectedPsp?.id);
       }
 
       // Refresh the members list
@@ -499,6 +507,12 @@ export default function App() {
                                 Activate
                               </button>
                             )}
+                            <button
+                              onClick={() => handleRemoveMember(member)}
+                              className="ml-4 text-sm text-zinc-500 hover:text-red-700 font-semibold"
+                            >
+                              Remove
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -549,6 +563,12 @@ export default function App() {
 
 // --- Modal Components ---
 
+// Used if GET /psps/roles is unavailable
+const DEFAULT_MEMBER_ROLES = [
+  "admin", "manager", "supervisor", "analyst", "coordinator",
+  "field agent", "viewer", "auditor", "support",
+];
+
 const AddMemberModal = ({
   onClose,
   onAddMember,
@@ -560,13 +580,21 @@ const AddMemberModal = ({
   const [company, setCompany] = useState(selectedPsp?.companyName || "");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [role, setRole] = useState("");
+  const [roleOptions, setRoleOptions] = useState(DEFAULT_MEMBER_ROLES);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetchPSPRoles()
+      .then((names) => { if (names.length) setRoleOptions([...new Set(names)]); })
+      .catch((err) => console.warn("Could not load roles, using defaults:", err));
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      await onAddMember({ name, company, email, phone });
+      await onAddMember({ name, company, email, phone, role: role.toLowerCase().trim() });
       triggerSuccess();
       onClose();
     } catch (error) {
@@ -658,6 +686,30 @@ const AddMemberModal = ({
               className="w-full px-3 py-2 border border-zinc-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-700"
             />
           </div>
+          <div>
+            <label
+              htmlFor="role"
+              className="block text-sm font-medium text-zinc-700 mb-1"
+            >
+              Role
+            </label>
+            <select
+              id="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              required
+              className="w-full px-3 py-2 border border-zinc-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-green-700"
+            >
+              <option value="" disabled>
+                Select role
+              </option>
+              {roleOptions.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="pt-2">
             <button
               type="submit"
@@ -685,6 +737,11 @@ const SuccessModal = ({ action }) => {
         return {
           title: 'Member Deactivated!',
           message: 'Member has been successfully deactivated'
+        };
+      case 'remove':
+        return {
+          title: 'Member Removed!',
+          message: 'Member has been successfully removed'
         };
       default:
         return {
@@ -721,7 +778,9 @@ const FailureModal = () => (
 
 const ConfirmModal = ({ member, actionType, onConfirm, onCancel }) => {
   const isActivate = actionType === 'activate';
-  const actionText = isActivate ? 'activate' : 'deactivate';
+  const isRemove = actionType === 'remove';
+  const actionText = isRemove ? 'remove' : isActivate ? 'activate' : 'deactivate';
+  const actionLabel = isRemove ? 'Remove' : isActivate ? 'Activate' : 'Deactivate';
   const actionColor = isActivate ? 'green' : 'red';
   
   return (
@@ -734,10 +793,11 @@ const ConfirmModal = ({ member, actionType, onConfirm, onCancel }) => {
             </div> */}
             <div>
               <h2 className="text-lg font-bold text-zinc-900">
-                {isActivate ? 'Activate' : 'Deactivate'} Member
+                {actionLabel} Member
               </h2>
               <p className="text-sm text-zinc-500">
                 Are you sure you want to {actionText} this member?
+                {isRemove && ' This cannot be undone.'}
               </p>
             </div>
           </div>
@@ -776,7 +836,7 @@ const ConfirmModal = ({ member, actionType, onConfirm, onCancel }) => {
                   : 'bg-red-600 hover:bg-red-700'
               }`}
             >
-              {isActivate ? 'Activate' : 'Deactivate'} Member
+              {actionLabel} Member
             </button>
           </div>
         </div>

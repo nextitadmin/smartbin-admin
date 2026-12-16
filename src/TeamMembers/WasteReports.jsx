@@ -68,7 +68,7 @@ const WasteReports = () => {
                 setIsLoading(false);
                 return;
             }
-            const { data } = await api.get(`/corporate/reports/${wasteData}`);
+            const { data } = await api.get(`/lawma/smartbin-partners/reports/${wasteData}`);
             if (data.success) {
                 const pickupArray = data.data.data.pickups;
                 const reportsData = pickupArray.map((item, index) => ({

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import Sidebar from '../components/TeamMembers/Sidebar';
 import Topbar from '../components/TeamMembers/Topbar';
 import api from '../api/apiConfig';
@@ -9,10 +10,11 @@ import {
     MagnifyingGlassIcon,
     ChevronDownIcon,
     ChevronUpDownIcon,
+    ChevronLeftIcon,
+    ChevronRightIcon,
     ArrowUpIcon,
     ArrowDownIcon,
     XMarkIcon,
-    DotsVerticalIcon as EllipsisVerticalIcon,
     CheckCircleIconSolid,
     ExclamationTriangleIconSolid,
     LoadingSpinnerIcon,
@@ -22,17 +24,31 @@ import {
 
 
 
-const REPORT_TYPES = [{ name: 'Payment History', value: 'payment-history' }, { name: 'Bin Request', value: 'smartbin-request' }, { name: 'Waste pickup', value: 'waste-pickup' }];
+const REPORT_TYPES = [
+    { name: 'Revenue', value: 'revenue' },
+    { name: 'Payment History', value: 'payment-history' },
+    { name: 'Waste Pickup', value: 'waste-pickup' },
+    { name: 'Waste Disposed', value: 'waste-disposed' },
+    { name: 'Smart Bin Request', value: 'smartbin-request' },
+    { name: 'Smart Bin Delivered', value: 'smartbin-delivered' },
+    { name: 'User Registration', value: 'user-registration' },
+    { name: 'Unpaid Bills', value: 'unpaid-bills' },
+];
+
+const LAGOS_LGAS = [
+    'Agege', 'Ajeromi-Ifelodun', 'Alimosho', 'Amuwo-Odofin', 'Apapa', 'Badagry',
+    'Epe', 'Eti-Osa', 'Ibeju-Lekki', 'Ifako-Ijaiye', 'Ikeja', 'Ikorodu', 'Kosofe',
+    'Lagos Island', 'Lagos Mainland', 'Mushin', 'Ojo', 'Oshodi-Isolo', 'Shomolu', 'Surulere',
+];
+
+const getReportTypeLabel = (value) => {
+    const match = REPORT_TYPES.find((t) => t.value === value);
+    return match ? match.name : value || 'N/A';
+};
 
 const selectedReportType = (report) => {
-    switch (report) {
-        case 'Payment History':
-            return 'payment-history';
-        case 'Bin Request':
-            return 'smartbin-request';
-        case 'Waste pickup':
-            return 'waste-pickup';
-    };
+    const match = REPORT_TYPES.find((t) => t.name === report || t.value === report);
+    return match ? match.value : report;
 };
 
 
@@ -66,7 +82,12 @@ const ReportsPage = () => {
 
     const [searchTerm, setSearchTerm] = useState('');
     const [filterReportType, setFilterReportType] = useState('All');
-    const [filterDate, setFilterDate] = useState('');
+    const [filterStartDate, setFilterStartDate] = useState('');
+    const [filterEndDate, setFilterEndDate] = useState('');
+
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [limit] = useState(10);
 
     const [sortConfig, setSortConfig] = useState({ key: 'generationDate', direction: 'descending' });
 
@@ -74,50 +95,129 @@ const ReportsPage = () => {
     const [newReportType, setNewReportType] = useState('');
     const [newReportStartDate, setNewReportStartDate] = useState('');
     const [newReportEndDate, setNewReportEndDate] = useState('');
+    const [newReportLga, setNewReportLga] = useState('');
+    const [lgaOptions, setLgaOptions] = useState(LAGOS_LGAS);
+
+    useEffect(() => {
+        const loadLgas = async () => {
+            try {
+                const { data } = await api.get('/utility/get-lgas');
+                const list = Array.isArray(data) ? data : data?.data || [];
+                const names = list
+                    .map((l) => (typeof l === 'string' ? l : l?.name || l?.lgaName))
+                    .filter(Boolean);
+                if (names.length) setLgaOptions(names);
+            } catch (error) {
+                console.error('Error fetching LGAs, using default list:', error);
+            }
+        };
+        loadLgas();
+    }, []);
 
 
-    const formatPeriodArrow = (periodObj) => {
-        if (!periodObj || !periodObj.from || !periodObj.to) return 'N/A';
-        const [fromDay, fromMonth] = periodObj.from.split('/');
-        const [toDay, toMonth] = periodObj.to.split('/');
-        const fromDate = new Date(2025, parseInt(fromMonth, 10) - 1, parseInt(fromDay, 10)); // Year is arbitrary
-        const toDate = new Date(2025, parseInt(toMonth, 10) - 1, parseInt(toDay, 10));
-        const fromStr = `${fromDate.toLocaleString('en-US', { month: 'short' })} ${fromDay}`;
-        const toStr = `${toDate.toLocaleString('en-US', { month: 'short' })} ${toDay}`;
-        return (
-            <span className="inline-flex items-center gap-1">
-                <span>{fromStr}</span>
-                <svg xmlns="http://www.w3.org/2000/svg" width="17" height="8" viewBox="0 0 17 8" fill="none" className="mx-1">
-                    <path d="M12.875 0.875L16 4M16 4L12.875 7.125M16 4H1" stroke="#828282" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>{toStr}</span>
-            </span>
-        );
+    const formatPeriodArrow = (periodObj, filtersObj) => {
+        if (typeof periodObj === 'string' && periodObj.trim()) {
+            return periodObj;
+        }
+        if (periodObj && periodObj.from && periodObj.to) {
+            const [fromDay, fromMonth] = String(periodObj.from).split('/');
+            const [toDay, toMonth] = String(periodObj.to).split('/');
+            const fromDate = new Date(2025, parseInt(fromMonth, 10) - 1, parseInt(fromDay, 10));
+            const toDate = new Date(2025, parseInt(toMonth, 10) - 1, parseInt(toDay, 10));
+            const fromStr = `${fromDate.toLocaleString('en-US', { month: 'short' })} ${fromDay}`;
+            const toStr = `${toDate.toLocaleString('en-US', { month: 'short' })} ${toDay}`;
+            return (
+                <span className="inline-flex items-center gap-1">
+                    <span>{fromStr}</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="17" height="8" viewBox="0 0 17 8" fill="none" className="mx-1">
+                        <path d="M12.875 0.875L16 4M16 4L12.875 7.125M16 4H1" stroke="#828282" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>{toStr}</span>
+                </span>
+            );
+        }
+        const rawStart = periodObj?.startDate || filtersObj?.startDate || filtersObj?.startdate;
+        const rawEnd = periodObj?.endDate || filtersObj?.endDate || filtersObj?.enddate;
+        if (rawStart && rawEnd) {
+            const fromStr = new Date(rawStart).toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
+            const toStr = new Date(rawEnd).toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
+            return (
+                <span className="inline-flex items-center gap-1">
+                    <span>{fromStr}</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="17" height="8" viewBox="0 0 17 8" fill="none" className="mx-1">
+                        <path d="M12.875 0.875L16 4M16 4L12.875 7.125M16 4H1" stroke="#828282" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>{toStr}</span>
+                </span>
+            );
+        }
+        return 'N/A';
     };
-    const fetchReportsAPI = async () => {
+
+    const fetchReportsAPI = useCallback(async () => {
         setIsLoading(true);
         try {
-            const { data } = await api.get(`/corporate/reports`);
-            if (data.success) {
-                const reportList = data.data.map((item) => ({
-                    id: item._id,
-                    reportType: item.type,
-                    reportTitle: item.reportName,
-                    period: formatPeriodArrow(item.period),
-                    generationDate: item.createdAt
-                }));
+            const response = await api.get('/lawma/smartbin-partners/reports', {
+                params: {
+                    ...(filterReportType !== 'All' && { type: filterReportType }),
+                    ...(searchTerm.trim() && { search: searchTerm.trim() }),
+                    ...(filterStartDate && { startDate: new Date(`${filterStartDate}T00:00:00`).toISOString() }),
+                    ...(filterEndDate && { endDate: new Date(`${filterEndDate}T23:59:59.999`).toISOString() }),
+                    page,
+                    limit,
+                }
+            });
+            console.log("Reports data fetched successfully", response.data);
+
+            const payload = response?.data ?? {};
+            const inner = payload?.data ?? payload;
+            const rawReports = Array.isArray(inner?.reports)
+                ? inner.reports
+                : Array.isArray(inner?.data)
+                    ? inner.data
+                    : Array.isArray(inner)
+                        ? inner
+                        : [];
+
+            if (payload?.success || Array.isArray(rawReports)) {
+                const reportList = rawReports.map((item) => {
+                    const typeValue = item.reportType || item.type || '';
+                    return {
+                        id: item.reportId ?? item._id ?? item.id,
+                        reportType: typeValue,
+                        reportTypeLabel: getReportTypeLabel(typeValue),
+                        reportTitle: item.reportName ?? item.report_title ?? item.title ?? getReportTypeLabel(typeValue),
+                        period: formatPeriodArrow(item.period, item.filters),
+                        generationDate: item.generationDate ?? item.generatedAt ?? item.createdAt ?? item.created_at,
+                    };
+                });
                 setReports(reportList);
+                const total = Number(
+                    inner?.total ?? inner?.totalCount ?? inner?.totalRecords ?? payload?.total ?? reportList.length
+                ) || 0;
+                const pages = inner?.totalPages ?? payload?.totalPages ?? Math.max(1, Math.ceil(total / limit));
+                setTotalPages(Math.max(1, Number(pages) || 1));
+            } else {
+                setReports([]);
+                setTotalPages(1);
             }
         } catch (error) {
             console.error('Error fetching reports:', error);
             setReports([]);
+            setTotalPages(1);
         } finally {
             setIsLoading(false);
         }
-    }
+    }, [filterEndDate, filterReportType, filterStartDate, limit, page, searchTerm]);
+
     useEffect(() => {
-        fetchReportsAPI();
-    }, []);
+        setPage(1);
+    }, [searchTerm, filterReportType, filterStartDate, filterEndDate]);
+
+    useEffect(() => {
+        const timer = setTimeout(fetchReportsAPI, 350);
+        return () => clearTimeout(timer);
+    }, [fetchReportsAPI]);
 
     const showNotification = (message, type) => {
         setNotification({ message, type, visible: true });
@@ -128,27 +228,16 @@ const ReportsPage = () => {
 
     const processedReports = useMemo(() => {
         let filtered = [...reports];
-        if (searchTerm) {
-            filtered = filtered.filter(report =>
-                report.reportTitle.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                report.reportType.toLowerCase().includes(searchTerm.toLowerCase())
-            );
-        }
-        if (filterReportType !== 'All') {
-            filtered = filtered.filter(report => report.reportType === filterReportType);
-        }
-        if (filterDate) {
-            filtered = filtered.filter(report =>
-                formatGenerationDate(report.generationDate).toLowerCase().includes(filterDate.toLowerCase())
-            );
-        }
         if (sortConfig.key) {
             filtered.sort((a, b) => {
                 let valA = a[sortConfig.key];
                 let valB = b[sortConfig.key];
                 if (sortConfig.key === 'generationDate' || sortConfig.key === 'periodStart' || sortConfig.key === 'periodEnd') {
-                    valA = new Date(valA);
-                    valB = new Date(valB);
+                    valA = valA ? new Date(valA).getTime() : 0;
+                    valB = valB ? new Date(valB).getTime() : 0;
+                } else {
+                    valA = String(valA || '').toLowerCase();
+                    valB = String(valB || '').toLowerCase();
                 }
                 if (valA < valB) return sortConfig.direction === 'ascending' ? -1 : 1;
                 if (valA > valB) return sortConfig.direction === 'ascending' ? 1 : -1;
@@ -156,7 +245,7 @@ const ReportsPage = () => {
             });
         }
         return filtered;
-    }, [reports, searchTerm, filterReportType, filterDate, sortConfig]);
+    }, [reports, sortConfig]);
 
     const requestSort = (key) => {
         let direction = 'ascending';
@@ -168,6 +257,7 @@ const ReportsPage = () => {
 
     const handleOpenModal = () => {
         setNewReportName('');
+        setNewReportLga('');
         setNewReportType('');
         setNewReportStartDate('');
         setNewReportEndDate('');
@@ -175,12 +265,7 @@ const ReportsPage = () => {
     };
     const handleCloseModal = () => setIsModalOpen(false);
 
-    const formatPeriod = (startDate, endDate) => {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const result = `${start.toLocaleDateString('en-US', { month: 'long' })} ${start.toLocaleDateString('en-US', { day: '2-digit' })} - ${end.toLocaleDateString('en-US', { month: 'long' })} ${end.toLocaleDateString('en-US', { day: '2-digit' })}`;
-        return result;
-    }
+    // formatPeriod was unused; removed to satisfy eslint (no-unused-vars).
 
 
 
@@ -199,34 +284,34 @@ const ReportsPage = () => {
         const selectedType = selectedReportType(newReportType);
 
         try {
-            const { data } = await api.post('/corporate/reports', {
+            const { data } = await api.post('/lawma/smartbin-partners/reports/report', {
                 reportName: newReportName,
                 type: selectedType,
-                startDate: newReportStartDate,
-                endDate: newReportEndDate
-            })
+                ...(newReportLga && { lga: newReportLga }),
+                startDate: new Date(`${newReportStartDate}T00:00:00`).toISOString(),
+                endDate: new Date(`${newReportEndDate}T23:59:59.999`).toISOString()
+            });
             if (data.success) {
                 showNotification(data.message || 'Report generated successfully!', 'success');
                 handleCloseModal();
-                const reportObject = data.data.id;
-                if (selectedType == 'smartbin-request') {
-                    localStorage.setItem('binreport', JSON.stringify(reportObject));
-                    navigate('/smartbin-report');
+                const reportObject = data.data?.id || data.data?._id || data.data?.reportId;
+                if (reportObject) {
+                    if (selectedType === 'smartbin-request' || selectedType === 'smartbin-delivered') {
+                        localStorage.setItem('binreport', JSON.stringify(reportObject));
+                        navigate('/smartbin-report');
+                    } else if (selectedType === 'waste-pickup' || selectedType === 'waste-disposed') {
+                        localStorage.setItem('wastereport', JSON.stringify(reportObject));
+                        navigate('/waste-reports');
+                    } else if (selectedType === 'payment-history' || selectedType === 'revenue' || selectedType === 'unpaid-bills') {
+                        localStorage.setItem('paymentHistory', JSON.stringify(reportObject));
+                        navigate('/payment-report');
+                    }
                 }
-                else if (selectedType == 'waste-pickup') {
-                    localStorage.setItem('wastereport', JSON.stringify(reportObject));
-                    navigate('/waste-reports');
-                }
-                else if (selectedType == 'payment-history') {
-                    localStorage.setItem('paymentHistory', JSON.stringify(reportObject));
-                    navigate('/payment-report');
-                }
-
             } else {
                 showNotification(data.message || 'Failed to generate report.', 'error');
             }
         } catch (error) {
-            showNotification(error.response.data.message || 'An error occurred while generating the report.', 'error');
+            showNotification(error?.response?.data?.message || error.message || 'An error occurred while generating the report.', 'error');
         } finally {
             setIsGeneratingReport(false);
             fetchReportsAPI();
@@ -252,9 +337,23 @@ const ReportsPage = () => {
 
     const [rowActionModal, setRowActionModal] = useState(false);
     const [currentDataId, setCurrentDataId] = useState({});
+    const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
     const modalRef = useRef();
 
-    const handleRowAction = (appId, reportType) => {
+    const handleRowAction = (event, appId, reportType) => {
+        event.stopPropagation();
+        if (rowActionModal && currentDataId.id === appId) {
+            setRowActionModal(false);
+            return;
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
+        const menuWidth = 160;
+        const menuHeight = 56;
+        const openUpwards = rect.bottom + menuHeight + 12 > window.innerHeight;
+        const top = openUpwards ? rect.top - menuHeight - 6 : rect.bottom + 6;
+        const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+
+        setMenuPosition({ top, left });
         setCurrentDataId({ id: appId, type: reportType });
         setRowActionModal(true);
     };
@@ -274,17 +373,19 @@ const ReportsPage = () => {
     const handleReportView = () => {
         const reportObject = currentDataId.id;
         const reportType = currentDataId.type;
-        if (reportType == 'smartbin-request') {
+        if (reportType === 'smartbin-request' || reportType === 'smartbin-delivered') {
             localStorage.setItem('binreport', JSON.stringify(reportObject));
             navigate('/smartbin-report');
         }
-        else if (reportType == 'waste-pickup') {
+        else if (reportType === 'waste-pickup' || reportType === 'waste-disposed') {
             localStorage.setItem('wastereport', JSON.stringify(reportObject));
             navigate('/waste-reports');
         }
-        else if (reportType == 'payment-history') {
+        else if (reportType === 'payment-history' || reportType === 'revenue' || reportType === 'unpaid-bills') {
             localStorage.setItem('paymentHistory', JSON.stringify(reportObject));
             navigate('/payment-report');
+        } else {
+            showNotification('No preview page available for this report type.', 'error');
         }
         setCurrentDataId({});
         setRowActionModal(false);
@@ -356,13 +457,23 @@ const ReportsPage = () => {
                                             <ChevronDownIcon className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-zinc-400 pointer-events-none" />
                                         </div>
 
-                                        <div className="relative">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs text-zinc-500 whitespace-nowrap">From:</span>
                                             <input
-                                                type="text"
-                                                placeholder="Filter by Date"
+                                                type="date"
                                                 className="w-full md:w-auto p-2 text-sm border border-zinc-300 bg-white rounded-lg focus:ring focus:outline-none focus:ring-green-700 focus:border-green-700 "
-                                                value={filterDate}
-                                                onChange={(e) => setFilterDate(e.target.value)}
+                                                value={filterStartDate}
+                                                onChange={(e) => setFilterStartDate(e.target.value)}
+                                            />
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs text-zinc-500 whitespace-nowrap">To:</span>
+                                            <input
+                                                type="date"
+                                                className="w-full md:w-auto p-2 text-sm border border-zinc-300 bg-white rounded-lg focus:ring focus:outline-none focus:ring-green-700 focus:border-green-700 "
+                                                value={filterEndDate}
+                                                onChange={(e) => setFilterEndDate(e.target.value)}
                                             />
                                         </div>
                                     </div>
@@ -396,8 +507,8 @@ const ReportsPage = () => {
 
                                         </div>
                                     ) : (
-                                        <div className='bg-white rounded-2xl '>
-                                            <table className="w-full min-w-[700px] m-4 bg-white ">
+                                        <div className='bg-white rounded-2xl p-2 md:p-4'>
+                                            <table className="w-full min-w-[700px] bg-white">
                                                 <thead className="border-b border-zinc-200">
                                                     <tr>
                                                         <th className="lg:p-6 p-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider w-12">S/N</th>
@@ -418,19 +529,20 @@ const ReportsPage = () => {
                                                 </thead>
                                                 <tbody className="bg-white divide-y divide-zinc-200">
                                                     {processedReports.map((report, index) => (
-                                                        <tr key={report.id} className="hover:bg-zinc-50 transition-colors duration-150">
-                                                            <td className="lg:p-6 p-3 text-sm text-zinc-500">{index + 1}.</td>
+                                                        <tr key={report.id || index} className="hover:bg-zinc-50 transition-colors duration-150">
+                                                            <td className="lg:p-6 p-3 text-sm text-zinc-500">{(page - 1) * limit + index + 1}.</td>
                                                             <td className="lg:p-6 p-3 text-sm text-zinc-900 whitespace-nowrap">{report.reportTitle}</td>
                                                             <td className="lg:p-6 p-3 text-sm text-zinc-500 whitespace-nowrap">{formatGenerationDate(report.generationDate)}</td>
                                                             <td className="lg:p-6 p-3 text-sm text-zinc-500 whitespace-nowrap">{report.period}</td>
                                                             <td className="lg:p-6 p-3 text-sm text-zinc-500 whitespace-nowrap">
                                                                 <span>
-                                                                    {report.reportType}
+                                                                    {report.reportTypeLabel}
                                                                 </span>
                                                             </td>
-                                                            <td className="lg:p-6 p-3 text-sm text-zinc-500 whitespace-nowrap relative">
+                                                            <td className="lg:p-6 p-3 text-sm text-zinc-500 whitespace-nowrap">
                                                                 <button
-                                                                    onClick={() => handleRowAction(report.id, report.reportType)}
+                                                                    onMouseDown={(e) => e.stopPropagation()}
+                                                                    onClick={(e) => handleRowAction(e, report.id, report.reportType)}
                                                                     type="button"
                                                                     className="p-1 text-zinc-500 hover:text-zinc-700"
                                                                 >
@@ -438,23 +550,56 @@ const ReportsPage = () => {
                                                                         <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z"></path>
                                                                     </svg>
                                                                 </button>
-                                                                {rowActionModal && currentDataId.id === report.id && (
-                                                                    <div
-                                                                        ref={modalRef}
-                                                                        className="absolute z-50 bg-white rounded-xl shadow-xl p-4 "
-                                                                        style={{ minWidth: 120 }}
-                                                                    >
-                                                                        <p onClick={handleReportView} className='p-2 cursor-pointer'>View</p>
-                                                                    </div>
-                                                                )}
                                                             </td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
                                             </table>
+                                            {totalPages > 1 && (
+                                                <div className="flex justify-between items-center p-4 border-t border-zinc-100">
+                                                    <div className="text-sm text-zinc-600">
+                                                        Page <span className="font-semibold text-zinc-800">{page}</span> of <span className="font-semibold text-zinc-800">{totalPages}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                                            disabled={page === 1 || isLoading}
+                                                            className="p-2 rounded-md hover:bg-zinc-100 border border-zinc-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed transition"
+                                                        >
+                                                            <ChevronLeftIcon className="h-5 w-5" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                                                            disabled={page === totalPages || isLoading}
+                                                            className="p-2 rounded-md bg-green-700 text-white hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                                                        >
+                                                            <ChevronRightIcon className="h-5 w-5" />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
+
+                                {rowActionModal && createPortal(
+                                    <div
+                                        ref={modalRef}
+                                        className="fixed z-50 bg-white border border-zinc-200 rounded-xl shadow-xl py-2 px-1"
+                                        style={{ top: menuPosition.top, left: menuPosition.left, minWidth: 160 }}
+                                    >
+                                        <button
+                                            type="button"
+                                            onClick={handleReportView}
+                                            className="w-full text-left px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-50 rounded-lg cursor-pointer font-medium"
+                                        >
+                                            View
+                                        </button>
+                                    </div>,
+                                    document.body
+                                )}
 
                                 {isModalOpen && (
                                     <div className="fixed inset-0 bg-black/30 flex items-center justify-center p-4 z-40 transition-opacity duration-300 ease-in-out">
@@ -522,6 +667,23 @@ const ReportsPage = () => {
                                                                 </ul>
                                                             )}
                                                         </div>
+                                                    </div>
+                                                </div>
+                                                <div className="mb-4">
+                                                    <label htmlFor="reportLga" className="block text-sm font-medium text-zinc-700 mb-1">LGA</label>
+                                                    <div className="relative">
+                                                        <select
+                                                            id="reportLga"
+                                                            value={newReportLga}
+                                                            onChange={(e) => setNewReportLga(e.target.value)}
+                                                            className={`w-full lg:p-4 p-2 pr-8 border border-zinc-300 rounded-2xl appearance-none bg-white focus:ring focus:outline-none focus:ring-green-700 focus:border-green-700 ${!newReportLga ? 'text-zinc-400' : 'text-zinc-900'}`}
+                                                        >
+                                                            <option value="">All LGAs</option>
+                                                            {lgaOptions.map((lga) => (
+                                                                <option key={lga} value={lga} className="text-zinc-900">{lga}</option>
+                                                            ))}
+                                                        </select>
+                                                        <ChevronDownIcon className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-zinc-400 pointer-events-none" />
                                                     </div>
                                                 </div>
                                                 <div className="grid grid-cols-1 gap-4 mb-6">

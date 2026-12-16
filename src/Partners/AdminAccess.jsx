@@ -3,15 +3,69 @@ import { createPortal } from 'react-dom';
 import Sidebar from '../components/Partners/Sidebar';
 import Topbar from '../components/Partners/Topbar';
 import api from '../api/apiConfig';
+import usePartnersStore from '../stores/partnersStore';
 
 import { PlusIcon, MagnifyingGlassIcon, XMarkIcon, EllipsisVerticalIcon, CheckCircleIconSolid, ExclamationTriangleIconSolid, LoadingSpinnerIcon, SortIcon, ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../components/icons';
 import SkeletonLoader from '../components/SkeletonLoader';
 
 
 
+// Map a team member from GET /lawma/smartbin-partners/team-member/{partnerId}
+const toTeamMember = (m, index) => {
+    const status = m.status || (m.isActive === false ? 'inactive' : 'active');
+    return {
+        ...m,
+        id: m._id || m.id || m.teamMemberId || `member-${index}`,
+        _id: m._id || m.id || m.teamMemberId,
+        name: m.name || m.fullName || [m.firstName, m.lastName].filter(Boolean).join(' ') || '',
+        email: m.email || '',
+        phone: m.phone || m.phoneNumber || m.phone_number || '',
+        role: m.role || '',
+        status: status.charAt(0).toUpperCase() + status.slice(1),
+    };
+};
+
+const extractTeamMembers = (body) => {
+    const inner = body?.data && !Array.isArray(body.data) ? body.data : {};
+    return [
+        body?.teamMembers, inner?.teamMembers, body?.members, inner?.members,
+        inner?.data, body?.data, body,
+    ].find(Array.isArray) || [];
+};
+
+// Map a role from GET /lawma/teams/roles onto the roles table columns (role, permission, members)
+const toRoleRow = (r, index) => {
+    if (typeof r === 'string') {
+        return { id: r, role: r, permission: '—', members: 0 };
+    }
+    const modules = Array.isArray(r.modules) ? r.modules : [];
+    const permissionFromModules = modules
+        .map((m) => (typeof m === 'string' ? m : m?.name))
+        .filter(Boolean)
+        .join(', ');
+    const permissions = Array.isArray(r.permissions) ? r.permissions.join(', ') : r.permissions;
+    return {
+        ...r,
+        id: r._id || r.id || r.value || r.role || r.name || `role-${index}`,
+        role: r.role || r.name || r.label || r.value || '',
+        permission: r.permission || permissions || permissionFromModules || '—',
+        members: Number(r.members ?? r.memberCount ?? r.membersCount ?? r.totalMembers ?? 0) || 0,
+    };
+};
+
+// The logged-in partner's id: profile from /lawma-partner/auth/me, else the id saved at login
+const getPartnerId = (profile) => {
+    const fromProfile = profile?.partnerId || profile?.partner?._id || profile?.partner?.id || profile?._id || profile?.id;
+    if (fromProfile) return String(fromProfile);
+    const stored = localStorage.getItem('userId');
+    return stored && stored !== 'undefined' && stored !== 'null' ? stored : null;
+};
+
 // Main Component
 const AdminAccess = () => {
     const [teamMembers, setTeamMembers] = useState([]);
+    const partnerProfile = usePartnersStore((state) => state.profile);
+    const partnerId = getPartnerId(partnerProfile);
     const [roles, setRoles] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -32,7 +86,6 @@ const AdminAccess = () => {
     const [newEmail, setNewEmail] = useState('');
     const [newPhone, setNewPhone] = useState('');
     const [newRole, setNewRole] = useState('Admin');
-    const [newStatus, setNewStatus] = useState('Active');
     const [newRoleName, setNewRoleName] = useState('');
 
     // Row action modal
@@ -130,10 +183,7 @@ const AdminAccess = () => {
                 const { data } = await api.put(`/corporate/roles/${editingRole.id}`, roleData);
                 if (data.success) {
                     // Refresh roles list
-                    const rolesData = await api.get('/corporate/roles');
-                    if (rolesData.data.success) {
-                        setRoles(rolesData.data.data);
-                    }
+                    await loadRoles();
                     showNotification('Role updated successfully!', 'success');
                 } else {
                     showNotification(data.message || 'Failed to update role.', 'error');
@@ -143,10 +193,7 @@ const AdminAccess = () => {
                 const { data } = await api.post('/corporate/roles', roleData);
                 if (data.success) {
                     // Refresh roles list
-                    const rolesData = await api.get('/corporate/roles');
-                    if (rolesData.data.success) {
-                        setRoles(rolesData.data.data);
-                    }
+                    await loadRoles();
                     showNotification('Role created successfully!', 'success');
                 } else {
                     showNotification(data.message || 'Failed to create role.', 'error');
@@ -176,10 +223,7 @@ const AdminAccess = () => {
 
             if (data.success) {
                 // Refresh team members list
-                const membersData = await api.get('/corporate/team-members');
-                if (membersData.data.success) {
-                    setTeamMembers(membersData.data.data);
-                }
+                await loadMembers();
                 showNotification('Member deactivated successfully!', 'success');
             } else {
                 showNotification(data.message || 'Failed to deactivate member.', 'error');
@@ -228,7 +272,6 @@ const AdminAccess = () => {
             setNewEmail(memberToEdit.email);
             setNewPhone(memberToEdit.phone);
             setNewRole(memberToEdit.role);
-            setNewStatus(memberToEdit.status);
             setIsEditMode(true);
             setRowActionModal(false);
             setActiveTab('members');
@@ -254,10 +297,7 @@ const AdminAccess = () => {
 
             if (data.success) {
                 // Refresh roles list
-                const rolesData = await api.get('/corporate/roles');
-                if (rolesData.data.success) {
-                    setRoles(rolesData.data.data);
-                }
+                await loadRoles();
                 showNotification('Role removed successfully!', 'success');
             } else {
                 showNotification(data.message || 'Failed to remove role.', 'error');
@@ -275,22 +315,41 @@ const AdminAccess = () => {
     };
 
 
+    // GET /lawma/smartbin-partners/team-member/{partnerId}
+    const loadMembers = async () => {
+        if (!partnerId) {
+            setTeamMembers([]);
+            return;
+        }
+        try {
+            const { data } = await api.get(`/lawma/smartbin-partners/team-member/${partnerId}`);
+            setTeamMembers(extractTeamMembers(data).map(toTeamMember));
+        } catch (error) {
+            console.error('Error fetching team members:', error);
+            setTeamMembers([]);
+        }
+    };
+
+    // GET /lawma/teams/roles
+    const loadRoles = async () => {
+        try {
+            const { data } = await api.get('/lawma/teams/roles');
+            const inner = data?.data && !Array.isArray(data.data) ? data.data : {};
+            const list = [data?.roles, inner?.roles, inner?.data, data?.data, data].find(Array.isArray) || [];
+            setRoles(list.map(toRoleRow));
+        } catch (error) {
+            console.error('Error fetching roles:', error);
+            setRoles([]);
+        }
+    };
+
     const fetchTeamMembers = async () => {
         setIsLoading(true);
         try {
-            const { data } = await api.get('/corporate/team-members');
-            if (data.success) {
-                setTeamMembers(data.data);
-            }
+            await loadMembers();
 
-            const rolesData = await api.get('/corporate/roles');
-            if (rolesData.data.success) {
-                setRoles(rolesData.data.data);
-            }
-        } catch (error) {
-            console.error('Error fetching data:', error);
-            setTeamMembers([]);
-            setRoles([]);
+            // Roles are loaded separately so a roles failure doesn't hide the members
+            await loadRoles();
         } finally {
             setIsLoading(false);
         }
@@ -298,7 +357,9 @@ const AdminAccess = () => {
 
     useEffect(() => {
         fetchTeamMembers();
-    }, []);
+        // Re-run once the partner profile (and so the partner id) has loaded
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [partnerId]);
 
     // Show notification
     const showNotification = (message, type) => {
@@ -429,42 +490,28 @@ const AdminAccess = () => {
         setIsLoading(true);
         try {
             if (isEditMode) {
-                // Update existing member
-                const { data } = await api.put(`/corporate/team-members/${editingMember.id}`, {
-                    name: newName,
-                    email: newEmail,
-                    phone: newPhone,
-                    role: newRole,
-                    status: newStatus
+                // Update existing member: PUT /team-members/{id} { name, email, phoneNumber }
+                const memberId = editingMember._id || editingMember.id;
+                await api.put(`/team-members/${memberId}`, {
+                    name: newName.trim(),
+                    email: newEmail.trim(),
+                    phoneNumber: newPhone.trim(),
                 });
 
                 showNotification('Team member updated successfully!', 'success');
-                // Update local list
-                setTeamMembers(prev => prev.map(member =>
-                    member.id === editingMember.id
-                        ? { ...member, name: newName, email: newEmail, phone: newPhone, role: newRole, status: newStatus }
-                        : member
-                ));
+                // Reload so the list shows what the backend saved
+                await loadMembers();
             } else {
-                // Add new member
-                const { data } = await api.post('/corporate/team-members', {
-                    name: newName,
-                    email: newEmail,
-                    phone: newPhone,
-                    role: newRole,
-                    status: newStatus
+                // Add new member: POST /team-members/add-member { name, email, phoneNumber }
+                await api.post('/team-members/add-member', {
+                    name: newName.trim(),
+                    email: newEmail.trim(),
+                    phoneNumber: newPhone.trim(),
                 });
 
                 showNotification('Team member added successfully!', 'success');
-                const newMember = data?.data || data || {};
-                setTeamMembers(prev => [...prev, {
-                    id: newMember.id || newMember._id || Date.now(),
-                    name: newName,
-                    email: newEmail,
-                    phone: newPhone,
-                    role: newRole,
-                    status: newStatus
-                }]);
+                // Reload so the new member appears with its real id and status
+                await loadMembers();
             }
         } catch (error) {
             showNotification(error?.response?.data?.message || `An error occurred while ${isEditMode ? 'updating' : 'adding'} the member.`, 'error');
@@ -482,7 +529,6 @@ const AdminAccess = () => {
         setNewEmail('');
         setNewPhone('');
         setNewRole('Admin');
-        setNewStatus('Active');
     };
 
     // Export data to CSV
@@ -995,9 +1041,15 @@ const AdminAccess = () => {
                                                     onChange={(e) => setNewRole(e.target.value)}
                                                     className="w-full lg:p-4 p-2 border border-zinc-300 rounded-2xl focus:ring focus:outline-none focus:ring-green-700 focus:border-green-700"
                                                 >
-                                                    {ROLES.map(role => (
-                                                        <option key={role} value={role}>{role}</option>
-                                                    ))}
+                                                    {(() => {
+                                                        // Roles from GET /lawma/teams/roles; fall back to the defaults if none loaded
+                                                        const loaded = [...new Set(roles.map((r) => r.role).filter(Boolean))];
+                                                        const options = loaded.length ? loaded : ROLES;
+                                                        const withCurrent = newRole && !options.includes(newRole) ? [newRole, ...options] : options;
+                                                        return withCurrent.map((role) => (
+                                                            <option key={role} value={role}>{role}</option>
+                                                        ));
+                                                    })()}
                                                 </select>
                                             </div>
 
@@ -1088,7 +1140,7 @@ const AdminAccess = () => {
                                                         {/* Privileges */}
                                                         <div className="w-1/2 flex items-center">
                                                             <div className="flex gap-x-4 gap-y-2">
-                                                                {["View", "Edit", "Export", "Something"].map((priv, i) => (
+                                                                {["View", "Edit", "Export"].map((priv, i) => (
                                                                     <label
                                                                         key={i}
                                                                         className="flex items-center space-x-2 text-lg"

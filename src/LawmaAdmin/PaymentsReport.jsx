@@ -112,7 +112,7 @@ const PaymentReportPage = () => {
             }
             const reportId = typeof paymentData === 'object' && paymentData !== null ? (paymentData.id ?? paymentData.s_n ?? paymentData.reportId) : paymentData;
 
-            const { data } = await api.get(`/corporate/reports/${reportId}`);
+            const { data } = await api.get(`/lawma/admin/reports/${reportId}`);
             if (data.success) {
                 const reportsData = (data.data?.data?.records || []).map((item, index) => ({
                     sn: index + 1,

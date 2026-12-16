@@ -3,12 +3,82 @@ import { createPortal } from 'react-dom';
 import Sidebar from '../components/PSPs/Sidebar';
 import Topbar from '../components/PSPs/Topbar';
 import api from '../api/apiConfig';
+import { fetchPSPPermissions } from '../api/pspApi';
 // import api from '../api/apiOnlyConfig';
 
 import { PlusIcon, MagnifyingGlassIcon, XMarkIcon, EllipsisVerticalIcon, CheckCircleIconSolid, ExclamationTriangleIconSolid, LoadingSpinnerIcon, SortIcon, ChevronLeftIcon, ChevronRightIcon } from '../components/icons';
 import SkeletonLoader from '../components/SkeletonLoader';
 
 
+
+// --- Roles: GET/POST /psps/roles, PUT/DELETE /psps/roles/{id} ---
+
+// Turn the form's modules ([{ name, privileges }]) into the API's permissions object: { [module]: [privileges] }
+const modulesToPermissions = (modules) =>
+    modules.reduce((acc, m) => {
+        if (m.name && m.privileges.length) acc[m.name] = [...m.privileges];
+        return acc;
+    }, {});
+
+// Turn a role's permissions (object or modules array) back into the form's modules
+const roleToModules = (r) => {
+    if (r?.permissions && typeof r.permissions === 'object' && !Array.isArray(r.permissions)) {
+        const list = Object.entries(r.permissions).map(([name, privs]) => ({
+            name,
+            privileges: Array.isArray(privs) ? privs : Object.keys(privs || {}).filter((k) => privs[k]),
+        }));
+        if (list.length) return list;
+    }
+    if (Array.isArray(r?.modules) && r.modules.length) {
+        return r.modules.map((m) => ({ name: m.name || '', privileges: Array.isArray(m.privileges) ? m.privileges : [] }));
+    }
+    return [{ name: '', privileges: [] }];
+};
+
+// Map a role onto the roles table columns (role, permission, members)
+const toRoleRow = (r, index) => {
+    if (typeof r === 'string') return { id: r, role: r, permission: '—', members: 0 };
+    const modules = roleToModules(r).filter((m) => m.name);
+    return {
+        ...r,
+        id: r._id || r.id || r.name || `role-${index}`,
+        role: r.role || r.name || '',
+        permission: r.permission || modules.map((m) => m.name).join(', ') || '—',
+        members: Number(r.members ?? r.memberCount ?? r.membersCount ?? 0) || 0,
+    };
+};
+
+// --- Members: GET /lawma/psps/team/members ---
+const toMemberRow = (m) => {
+    const id = m._id || m.id || m.memberId;
+    return {
+        ...m,
+        id,
+        _id: id,
+        name: m.name || m.fullName || [m.firstName, m.lastName].filter(Boolean).join(' ') || m.email || 'N/A',
+        email: m.email || '',
+        phone: m.phoneNumber || m.phone_number || m.phone || '',
+        role: typeof m.role === 'object' && m.role ? (m.role.name || m.role.role || '') : (m.role || ''),
+        status: m.status ? m.status.charAt(0).toUpperCase() + m.status.slice(1) : 'Active',
+    };
+};
+
+const extractMembers = (body) => {
+    const inner = body?.data && !Array.isArray(body.data) ? body.data : {};
+    return [body?.members, inner?.members, inner?.teamMembers, inner?.data, body?.data, body].find(Array.isArray) || [];
+};
+
+// Used when GET /psps/permissions fails or returns nothing
+const DEFAULT_MODULES = [
+    { id: 1, name: 'PSPs', value: 'psps' },
+    { id: 2, name: 'Revenue', value: 'revenue' },
+    { id: 3, name: 'Waste Management', value: 'waste-management' },
+    { id: 4, name: 'User Management', value: 'user-management' },
+    { id: 5, name: 'Reports', value: 'reports' },
+    { id: 6, name: 'Analytics', value: 'analytics' },
+    { id: 7, name: 'Settings', value: 'settings' }
+];
+const DEFAULT_PRIVILEGES = ['View', 'Edit', 'Export'];
 
 // Main Component
 const AdminAccess = () => {
@@ -33,7 +103,6 @@ const AdminAccess = () => {
     const [newEmail, setNewEmail] = useState('');
     const [newPhone, setNewPhone] = useState('');
     const [newRole, setNewRole] = useState('Admin');
-    const [newStatus, setNewStatus] = useState('Active');
     const [newRoleName, setNewRoleName] = useState('');
 
     // Row action modal
@@ -70,15 +139,21 @@ const AdminAccess = () => {
     const [isRemovingRole, setIsRemovingRole] = useState(false);
 
     // Available modules for the select dropdown
-    const availableModules = [
-        { id: 1, name: 'PSPs', value: 'psps' },
-        { id: 2, name: 'Revenue', value: 'revenue' },
-        { id: 3, name: 'Waste Management', value: 'waste-management' },
-        { id: 4, name: 'User Management', value: 'user-management' },
-        { id: 5, name: 'Reports', value: 'reports' },
-        { id: 6, name: 'Analytics', value: 'analytics' },
-        { id: 7, name: 'Settings', value: 'settings' }
-    ];
+    const [availableModules, setAvailableModules] = useState(DEFAULT_MODULES);
+
+    // Modules and privileges for the role form, from GET /psps/permissions (defaults if it fails or is empty)
+    useEffect(() => {
+        fetchPSPPermissions()
+            .then((list) => { if (list.length) setAvailableModules(list); })
+            .catch((error) => console.error('Error fetching permissions:', error));
+    }, []);
+
+    // Privileges offered for a module row: the module's own from the API, else View / Edit / Export
+    const privilegesFor = (moduleValue) => {
+        const found = availableModules.find((m) => m.value === moduleValue);
+        return found?.privileges?.length ? found.privileges : DEFAULT_PRIVILEGES;
+    };
+
 
     // Add module
     const addModule = () => {
@@ -119,36 +194,28 @@ const AdminAccess = () => {
 
         try {
             // Prepare role data
+            // Body per the API spec: { name, permissions: { [module]: [privileges] } }
             const roleData = {
                 name: newRoleName.trim(),
-                modules: validModules.map(module => ({
-                    name: module.name,
-                    privileges: module.privileges
-                }))
+                permissions: modulesToPermissions(validModules),
             };
 
             if (isEditRoleMode) {
                 // Update existing role
-                const { data } = await api.put(`/corporate/roles/${editingRole.id}`, roleData);
+                const { data } = await api.put(`/psps/roles/${editingRole._id || editingRole.id}`, roleData);
                 if (data.success) {
                     // Refresh roles list
-                    const rolesData = await api.get('/corporate/roles');
-                    if (rolesData.data.success) {
-                        setRoles(rolesData.data.data);
-                    }
+                    await loadRoles();
                     showNotification('Role updated successfully!', 'success');
                 } else {
                     showNotification(data.message || 'Failed to update role.', 'error');
                 }
             } else {
                 // Create new role
-                const { data } = await api.post('/corporate/roles', roleData);
+                const { data } = await api.post('/psps/roles', roleData);
                 if (data.success) {
                     // Refresh roles list
-                    const rolesData = await api.get('/corporate/roles');
-                    if (rolesData.data.success) {
-                        setRoles(rolesData.data.data);
-                    }
+                    await loadRoles();
                     showNotification('Role created successfully!', 'success');
                 } else {
                     showNotification(data.message || 'Failed to create role.', 'error');
@@ -166,45 +233,32 @@ const AdminAccess = () => {
         }
     };
 
-    // Handle deactivate member
+    // The member the row menu / confirm modal is acting on, and whether it's currently inactive
+    const currentMember = teamMembers.find(member => member.id === currentMemberId || member._id === currentMemberId);
+    const isCurrentMemberInactive = /inactive|deactivated/i.test(currentMember?.status || '');
+
+    // Activate or deactivate: PUT /lawma/psps/team/members/{memberId}/change-status { status: 'active' | 'inactive' }
     const handleDeactivateMember = async () => {
         if (!currentMemberId) return;
 
         setIsDeactivating(true);
+        const nextStatus = isCurrentMemberInactive ? 'active' : 'inactive';
+        const verb = nextStatus === 'active' ? 'activate' : 'deactivate';
 
         try {
             const memberId = currentMemberId;
 
-            // Make API call to deactivate member
-            const { data } = await api.put(`/lawma/teams/${memberId}/status`, {
-                status: 'deactivated'
+            const { data } = await api.put(`/lawma/psps/team/members/${memberId}/change-status`, {
+                status: nextStatus
             });
 
-            if (data.success) {
+            if (data?.success !== false) {
                 // Refresh team members list
-                try {
-                    const membersData = await api.get('/lawma/teams');
-                    if (membersData.data.success) {
-                        const rawMembers = Array.isArray(membersData.data) ? membersData.data : membersData.data?.data || [];
-                        const members = rawMembers.map(member => ({
-                            id: member._id,
-                            _id: member._id,
-                            name: member.name,
-                            email: member.email,
-                            phone: member.phoneNumber,
-                            role: member.role,
-                            status: member.status ? member.status.charAt(0).toUpperCase() + member.status.slice(1) : 'Active'
-                        }));
-                        setTeamMembers(members);
-                    }
-                } catch (refreshError) {
-                    console.error('Error refreshing team members after deactivation:', refreshError);
-                    // Even if refresh fails, the deactivation was successful
-                }
+                await loadMembers();
 
-                showNotification('Member deactivated successfully!', 'success');
+                showNotification(`Member ${verb}d successfully!`, 'success');
             } else {
-                throw new Error(data.message || 'Failed to deactivate member');
+                throw new Error(data.message || `Failed to ${verb} member`);
             }
         } catch (error) {
             console.error('Error deactivating member:', error);
@@ -257,9 +311,7 @@ const AdminAccess = () => {
         if (roleToEdit) {
             setEditingRole(roleToEdit);
             setNewRoleName(roleToEdit.role);
-            // Default module structure
-            // In a real app, you'd fetch the role's modules from the API
-            setModules([{ name: roleToEdit.permission, privileges: ["View", "Edit"] }]);
+            setModules(roleToModules(roleToEdit));
             setIsEditRoleMode(true);
             setRowActionModal(false);
             setActiveTab('roles-and-privileges');
@@ -278,7 +330,6 @@ const AdminAccess = () => {
             setNewEmail(memberToEdit.email);
             setNewPhone(memberToEdit.phoneNumber || memberToEdit.phone);
             setNewRole(memberToEdit.role);
-            setNewStatus(memberToEdit.status);
             setIsEditMode(true);
             setRowActionModal(false);
             setActiveTab('members');
@@ -303,14 +354,11 @@ const AdminAccess = () => {
 
         try {
             // Make actual API call
-            const { data } = await api.delete(`/corporate/roles/${currentRoleId}`);
+            const { data } = await api.delete(`/psps/roles/${currentRoleId}`);
 
             if (data.success) {
                 // Refresh roles list
-                const rolesData = await api.get('/corporate/roles');
-                if (rolesData.data.success) {
-                    setRoles(rolesData.data.data);
-                }
+                await loadRoles();
                 showNotification('Role removed successfully!', 'success');
             } else {
                 showNotification(data.message || 'Failed to remove role.', 'error');
@@ -329,40 +377,36 @@ const AdminAccess = () => {
 
 
     // Fetch team members and roles (simulated API call)
+    // GET /lawma/psps/team/members (the logged-in PSP's team)
+    const loadMembers = async () => {
+        try {
+            const { data } = await api.get('/lawma/psps/team/members');
+            setTeamMembers(extractMembers(data).map(toMemberRow));
+        } catch (error) {
+            console.error('Error fetching team members:', error);
+            setTeamMembers([]);
+        }
+    };
+
+    // GET /psps/roles
+    const loadRoles = async () => {
+        try {
+            const { data } = await api.get('/psps/roles');
+            const inner = data?.data && !Array.isArray(data.data) ? data.data : {};
+            const list = [data?.roles, inner?.roles, inner?.data, data?.data, data].find(Array.isArray) || [];
+            setRoles(list.map(toRoleRow));
+        } catch (error) {
+            console.error('Error fetching roles:', error);
+            setRoles([]);
+        }
+    };
+
     const fetchTeamMembers = async () => {
         setIsLoading(true);
 
         try {
-            // Fetch team members
-            const { data: teamData } = await api.get('/lawma/teams');
-            const rawMembers = Array.isArray(teamData) ? teamData : teamData?.data || [];
-
-            // Map the API response to match the expected structure
-            const members = rawMembers.map(member => ({
-                id: member._id,  // Map _id to id for consistency
-                _id: member._id, // Keep original _id as well
-                name: member.name,
-                email: member.email,
-                phone: member.phoneNumber,
-                role: member.role,
-                status: member.status ? member.status.charAt(0).toUpperCase() + member.status.slice(1) : 'Active'
-            }));
-            setTeamMembers(members);
-
-            // Fetch roles (separate try-catch to not affect team members)
-            try {
-                const { data: rolesData } = await api.get('/corporate/roles');
-                const roles = Array.isArray(rolesData) ? rolesData : rolesData?.data || [];
-                setRoles(roles);
-            } catch (rolesError) {
-                console.error('Error fetching roles:', rolesError);
-                setRoles([]);
-            }
-
-        } catch (error) {
-            console.error('Error fetching team members:', error);
-            setTeamMembers([]);
-            setRoles([]);
+            // Members and roles load independently, so one failing doesn't hide the other
+            await Promise.all([loadMembers(), loadRoles()]);
         } finally {
             setIsLoading(false);
         }
@@ -519,42 +563,30 @@ const AdminAccess = () => {
         setIsLoading(true);
         try {
             if (isEditMode) {
-                // Update existing member
+                // Update existing member: PUT /lawma/psps/team/members/{memberId}
                 const memberId = editingMember._id || editingMember.id;
-                await api.put(`/lawma/teams/${memberId}/status`, {
-                    name: newName,
-                    email: newEmail,
-                    phoneNumber: newPhone,
+                const pspId = editingMember.pspId || editingMember.psp_id || editingMember.psp_details?._id;
+                await api.put(`/lawma/psps/team/members/${memberId}`, {
+                    name: newName.trim(),
+                    email: newEmail.trim(),
+                    phone_number: newPhone,
                     role: newRole,
-                });
+                    // The spec marks status as required on this route; keep the member's current one
+                    status: /inactive|deactivated/i.test(editingMember.status || '') ? 'inactive' : 'active',
+                }, pspId ? { params: { pspId: String(pspId) } } : undefined);
                 showNotification('Team member updated successfully!', 'success');
-
-                // Update local list
-                setTeamMembers(prev => prev.map(member =>
-                    (member.id === memberId || member._id === memberId)
-                        ? { ...member, name: newName, email: newEmail, phone: newPhone, role: newRole, status: newStatus }
-                        : member
-                ));
+                await loadMembers();
             } else {
-                // Add new member
-                const { data } = await api.post('/lawma/teams', {
-                    name: newName,
-                    email: newEmail,
-                    phoneNumber: newPhone,
+                // Add new member: POST /lawma/psps/team/members { name, email, phone_number, role }
+                await api.post('/lawma/psps/team/members', {
+                    name: newName.trim(),
+                    email: newEmail.trim(),
+                    phone_number: newPhone,
                     role: newRole,
                 });
 
                 showNotification('Team member added successfully!', 'success');
-                const newMember = data?.data || data || {};
-                setTeamMembers(prev => [...prev, {
-                    id: newMember._id || newMember.id || Date.now(),
-                    _id: newMember._id,
-                    name: newName,
-                    email: newEmail,
-                    phone: newPhone,
-                    role: newRole,
-                    status: newStatus
-                }]);
+                await loadMembers();
             }
         } catch (error) {
             showNotification(error?.response?.data?.message || error?.message || `An error occurred while ${isEditMode ? 'updating' : 'adding'} the member.`, 'error');
@@ -572,7 +604,6 @@ const AdminAccess = () => {
         setNewEmail('');
         setNewPhone('');
         setNewRole('Admin');
-        setNewStatus('Active');
     };
 
     // Export data to CSV
@@ -692,7 +723,7 @@ const AdminAccess = () => {
 
     // Status badge
     const StatusBadge = ({ status }) => {
-        const color = status === 'Active' || status === 'active' ? 'text-green-700' : status === 'Deactivated' || status === 'deactivated' ? 'text-red-600' : 'text-zinc-500';
+        const color = status === 'Active' || status === 'active' ? 'text-green-700' : /^(inactive|deactivated)$/i.test(status || '') ? 'text-red-600' : 'text-zinc-500';
         return <span className={`font-medium ${color}`}>{status}</span>;
     };
 
@@ -756,9 +787,9 @@ const AdminAccess = () => {
                                 e.stopPropagation();
                                 handleDeactivateClick();
                             }}
-                            className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-zinc-50 transition-colors duration-150"
+                            className={`w-full text-left px-4 py-2 text-sm ${isCurrentMemberInactive ? 'text-green-700' : 'text-red-600'} hover:bg-zinc-50 transition-colors duration-150`}
                         >
-                            Deactivate
+                            {isCurrentMemberInactive ? 'Activate' : 'Deactivate'}
                         </button>
                     </>
                 ) : (
@@ -1092,9 +1123,15 @@ const AdminAccess = () => {
                                                     onChange={(e) => setNewRole(e.target.value)}
                                                     className="w-full lg:p-4 p-2 border border-zinc-300 rounded-2xl focus:ring focus:outline-none focus:ring-green-700 focus:border-green-700"
                                                 >
-                                                    {ROLES.map(role => (
-                                                        <option key={role} value={role}>{role}</option>
-                                                    ))}
+                                                    {(() => {
+                                                        // Roles from GET /psps/roles; fall back to the defaults if none loaded
+                                                        const loaded = [...new Set(roles.map((r) => r.role).filter(Boolean))];
+                                                        const options = loaded.length ? loaded : ROLES;
+                                                        const withCurrent = newRole && !options.includes(newRole) ? [newRole, ...options] : options;
+                                                        return withCurrent.map((role) => (
+                                                            <option key={role} value={role}>{role}</option>
+                                                        ));
+                                                    })()}
                                                 </select>
                                             </div>
 
@@ -1185,7 +1222,7 @@ const AdminAccess = () => {
                                                         {/* Privileges */}
                                                         <div className="w-1/2 flex items-center">
                                                             <div className="flex gap-x-4 gap-y-2">
-                                                                {["View", "Edit", "Export", "Something"].map((priv, i) => (
+                                                                {privilegesFor(modules[index].name).map((priv, i) => (
                                                                     <label
                                                                         key={i}
                                                                         className="flex items-center space-x-2 text-lg"
@@ -1273,14 +1310,14 @@ const AdminAccess = () => {
 
                                             {/* title */}
                                             <h3 className="text-2xl font-semibold text-red-700">
-                                                {actionType === 'member' ? 'Deactivate User?' : 'Remove Role?'}
+                                                {actionType === 'member' ? (isCurrentMemberInactive ? 'Activate User?' : 'Deactivate User?') : 'Remove Role?'}
                                             </h3>
 
                                             {/* description */}
                                             {(currentMemberId || currentRoleId) && (
                                                 <div className="mb-6">
                                                     <p className="text-zinc-700 text-lg">
-                                                        Are you sure you want to {actionType === 'member' ? 'deactivate' : 'remove'}{' '}
+                                                        Are you sure you want to {actionType === 'member' ? (isCurrentMemberInactive ? 'activate' : 'deactivate') : 'remove'}{' '}
                                                         <span className="font-semibold text-zinc-800">
                                                             {actionType === 'member'
                                                                 ? teamMembers.find(member => member.id === currentMemberId || member._id === currentMemberId)?.name
@@ -1290,7 +1327,7 @@ const AdminAccess = () => {
                                                     </p>
                                                     <p className="text-zinc-500 text-sm mt-2">
                                                         {actionType === 'member'
-                                                            ? 'This action will prevent the user from accessing the system.'
+                                                            ? (isCurrentMemberInactive ? 'This will restore the user\'s access to the system.' : 'This action will prevent the user from accessing the system.')
                                                             : 'This action will permanently remove the role and its permissions.'
                                                         }
                                                     </p>
@@ -1312,10 +1349,10 @@ const AdminAccess = () => {
                                                     {(isDeactivating || isRemovingRole) ? (
                                                         <>
                                                             <LoadingSpinnerIcon className="h-5 w-5 mr-2" />
-                                                            {actionType === 'member' ? 'Deactivating...' : 'Removing...'}
+                                                            {actionType === 'member' ? (isCurrentMemberInactive ? 'Activating...' : 'Deactivating...') : 'Removing...'}
                                                         </>
                                                     ) : (
-                                                        actionType === 'member' ? 'Deactivate' : 'Remove'
+                                                        actionType === 'member' ? (isCurrentMemberInactive ? 'Activate' : 'Deactivate') : 'Remove'
                                                     )}
                                                 </button>
                                             </div>

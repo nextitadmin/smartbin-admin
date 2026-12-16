@@ -9,7 +9,7 @@ import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/LawmaAdmin/Sidebar";
 import Topbar from "../components/LawmaAdmin/Topbar";
 import { SearchIcon, LoadingSpinnerIcon } from "../components/icons";
-import { fetchPSPs, createPSP, deactivatePSP, activatePSP, fetchMembers, changePSPStatus } from "../api/pspApi";
+import { fetchPSPs, createPSP, deactivatePSP, activatePSP, changePSPStatus, fetchMembers } from "../api/pspApi";
 import api from "../api/apiConfig";
 import PSPManagementSkeletonLoader from "../components/PSPManagementSkeletonLoader";
 
@@ -212,6 +212,23 @@ function PSPManagement() {
   const [openMenuId, setOpenMenuId] = useState(null);
 
   const [selectedPsp, setSelectedPsp] = useState(null);
+  const [staffCounts, setStaffCounts] = useState({});
+
+  // Load the staff count only for the PSP whose details are open
+  useEffect(() => {
+    const id = selectedPsp?.id;
+    if (!id || staffCounts[id] !== undefined) return;
+    let cancelled = false;
+    fetchMembers(id)
+      .then((res) => {
+        const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+        if (!cancelled) setStaffCounts((prev) => ({ ...prev, [id]: list.length }));
+      })
+      .catch(() => {
+        if (!cancelled) setStaffCounts((prev) => ({ ...prev, [id]: null }));
+      });
+    return () => { cancelled = true; };
+  }, [selectedPsp?.id, staffCounts]);
   const [pspToDeactivate, setPspToDeactivate] = useState(null);
   const [pspToActivate, setPspToActivate] = useState(null);
   const [newPsp, setNewPsp] = useState({
@@ -232,7 +249,6 @@ function PSPManagement() {
   const [isCreatingPsp, setIsCreatingPsp] = useState(false);
 
   // Member counts state
-  const [memberCounts, setMemberCounts] = useState({});
 
   const actionMenuRef = useRef(null);
   const navigate = useNavigate();
@@ -263,45 +279,6 @@ function PSPManagement() {
     }
   }, []);
 
-  // Fetch member counts for all PSPs
-  const loadMemberCounts = useCallback(async (pspList) => {
-    const counts = {};
-    try {
-      // Fetch member counts for each PSP in parallel
-      const memberPromises = pspList.map(async (psp) => {
-        try {
-          const response = await fetchMembers(psp.id);
-          let memberData = [];
-
-          // Handle different response formats
-          if (Array.isArray(response)) {
-            memberData = response;
-          } else if (response && Array.isArray(response.data)) {
-            memberData = response.data;
-          } else if (response && Array.isArray(response.members)) {
-            memberData = response.members;
-          } else if (response && Array.isArray(response.results)) {
-            memberData = response.results;
-          }
-
-          return { pspId: psp.id, count: memberData.length };
-        } catch (error) {
-          console.warn(`Failed to fetch members for PSP ${psp.id}:`, error);
-          return { pspId: psp.id, count: 0 };
-        }
-      });
-
-      const results = await Promise.all(memberPromises);
-      results.forEach(({ pspId, count }) => {
-        counts[pspId] = count;
-      });
-
-      setMemberCounts(counts);
-    } catch (error) {
-      console.error("Error loading member counts:", error);
-    }
-  }, []);
-
   // Fetch data
   const loadPsps = useCallback(() => {
     setLoading(true);
@@ -323,10 +300,9 @@ function PSPManagement() {
           amacNo: item.amacNo || item.lgaCode || "",
           wasteDisposed: item.wasteDisposed || 0,
           collectionMethod: item.collectionMethod || "",
+          staffCount: item.staffCount ?? item.memberCount ?? item.membersCount ?? item.totalMembers ?? null,
         }));
         setPsps(normalized);
-        // Load member counts after PSPs are loaded
-        loadMemberCounts(normalized);
         setLoading(false);
       })
       .catch((err) => {
@@ -334,7 +310,7 @@ function PSPManagement() {
         setPsps([]);
         setLoading(false);
       });
-  }, [loadMemberCounts]);
+  }, []);
 
   useEffect(() => {
     loadPsps();
@@ -1158,7 +1134,7 @@ function PSPManagement() {
                             Number of Staff
                           </span>
                           <span className="font-semibold text-zinc-600 text-right">
-                            {memberCounts[selectedPsp?.id] || 0}{" "}
+                            {staffCounts[selectedPsp?.id] ?? selectedPsp?.staffCount ?? "—"}{" "}
                             <button
                               onClick={() => navigate("/psp-companies", { state: { psp: selectedPsp } })}
                               className="text-green-700 font-bold ml-2"

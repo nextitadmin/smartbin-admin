@@ -15,7 +15,8 @@ import SkeletonLoader from '../components/SkeletonLoader';
 const TeamManagement = () => {
     const [teamMembers, setTeamMembers] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(false); // Add/Edit member form
+    const [isStatusModalOpen, setIsStatusModalOpen] = useState(false); // Activate/Deactivate confirmation
     const [notification, setNotification] = useState({ message: '', type: '', visible: false });
     const [searchTerm, setSearchTerm] = useState('');
     const [isExporting, setIsExporting] = useState(false);
@@ -129,7 +130,7 @@ const TeamManagement = () => {
             }
         } finally {
             setIsDeactivating(false);
-            setIsModalOpen(false);
+            setIsStatusModalOpen(false);
             setRowActionModal(false);
             setCurrentMemberId(null);
         }
@@ -138,7 +139,7 @@ const TeamManagement = () => {
     // Handle deactivate button click
     const handleDeactivateClick = () => {
         setRowActionModal(false);
-        setIsModalOpen(true);
+        setIsStatusModalOpen(true);
     };
 
     // Handle edit member button click
@@ -295,18 +296,14 @@ const TeamManagement = () => {
     const handleAddMemberSubmit = async (e) => {
         e.preventDefault();
 
-        if (!newName || !newEmail || !newPhone) {
+        // The form only has name and email (phone is not shown), so only those are required
+        if (!newName.trim() || !newEmail.trim()) {
             showNotification('Please fill all required fields.', 'error');
             return;
         }
 
         if (!/\S+@\S+\.\S+/.test(newEmail)) {
             showNotification('Please enter a valid email address.', 'error');
-            return;
-        }
-
-        if (!/^\d{11}$/.test(newPhone)) {
-            showNotification('Phone number must be exactly 11 digits.', 'error');
             return;
         }
 
@@ -438,6 +435,7 @@ const TeamManagement = () => {
     // Close modal
     const closeModal = () => {
         setIsModalOpen(false);
+        setIsStatusModalOpen(false);
         resetForm();
         setCurrentMemberId(null);
         setIsEditMode(false);
@@ -778,7 +776,7 @@ const TeamManagement = () => {
                             )}
 
                             {/* activate/deactivate modal */}
-                            {isModalOpen && currentMemberId && (() => {
+                            {isStatusModalOpen && currentMemberId && (() => {
                                 // Determine if member is currently active or inactive
                                 const currentMember = teamMembers.find(member => member.id === currentMemberId || member._id === currentMemberId);
                                 const isActivating = currentMember?.status?.toLowerCase() === 'inactive' || currentMember?.status?.toLowerCase() === 'deactivated';

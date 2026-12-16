@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Sidebar from '../components/PSPs/Sidebar';
 import Topbar from '../components/PSPs/Topbar';
 import SkeletonLoader from '../components/SkeletonLoader';
+import api from '../api/apiConfig';
 
 // --- SVG ICONS (Heroicons) ---
 const ChevronDownIcon = () => (
@@ -17,14 +18,81 @@ const XMarkIcon = () => (
 );
 
 
-const scheduledPickups = [];
-const assignedPickups = [];
-const completedPickups = [];
-const pspTeamMembers = [];
 
-const fetchScheduledPickups = () => Promise.resolve(scheduledPickups);
-const fetchAssignedPickups = () => Promise.resolve(assignedPickups);
-const fetchCompletedPickups = () => Promise.resolve(completedPickups);
+const formatPickupDate = (value) => {
+    if (!value) return 'N/A';
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return String(value);
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const personName = (v) => {
+    if (!v) return '';
+    if (typeof v === 'string') return v;
+    return v.name || v.fullName || [v.firstName, v.lastName].filter(Boolean).join(' ') || v.email || '';
+};
+
+// Map a pickup from the PSP waste-management API onto the table/modal fields
+const toPickupRow = (p, index) => {
+    const rawFill = p.fillUpLevel ?? p.fillLevel ?? p.binFillLevel ?? p.fill_level ?? p.binLevel;
+    const fillNumber = rawFill === undefined || rawFill === null || rawFill === '' ? null : parseInt(String(rawFill).replace('%', ''), 10);
+    const user = p.user || p.customer || p.resident || {};
+    // Backend id used for /pickups/{id} calls; the API may name it differently or nest it
+    const nested = p.pickup || p.request || p.wasteRequest || {};
+    const pickupId =
+        p.wasteId || p._id || p.id || p.pickupId || p.pickup_id || p.requestId || p.pickupRequestId ||
+        p.wasteRequestId || p.wastePickupId || p.applicationId || p.orderId ||
+        nested._id || nested.id || (typeof p.pickup === 'string' ? p.pickup : null) || null;
+    if (!pickupId) {
+        console.warn('Pickup record has no recognisable id field:', p);
+    }
+    return {
+        ...p,
+        pickupId: pickupId ? String(pickupId) : null,
+        id: p.wasteId || p.pickupId || p.reference || p._id || p.id || `#${index + 1}`,
+        customerName: p.customerName || p.name || user.name || user.fullName ||
+            [user.firstName, user.lastName].filter(Boolean).join(' ') || 'N/A',
+        email: p.email || user.email || '',
+        phone: p.phone || p.phoneNumber || user.phone || user.phoneNumber || '',
+        address: p.address || p.pickupAddress || p.location?.address || user.address || 'N/A',
+        lga: p.lga || p.lcda || p.lgaName || user.lga || 'N/A',
+        lcda: p.lcda || p.lga || user.lga || '',
+        // fillUpLevel may be a number, "75%" or "N/A"
+        fillLevel: Number.isFinite(fillNumber) ? `${fillNumber}%` : 'N/A',
+        pspTeam: p.pspTeam || 'N/A',
+        dateCreated: formatPickupDate(p.dateCreated || p.createdAt),
+        note: p.note || p.notes || p.comment || '',
+        // Assigned / Completed tabs
+        name: p.customerName || p.name || personName(user) || 'N/A',
+        assignedTo: personName(p.assignedTo) || personName(p.teamMember) || personName(p.assignedTeamMember) ||
+            p.assignedToName || p.teamMemberName || 'N/A',
+        dateAssigned: formatPickupDate(p.dateAssigned || p.assignedAt || p.assignedDate || p.scheduledDate || p.updatedAt),
+        dateCompleted: formatPickupDate(p.dateCompleted || p.completedAt || p.completedDate || p.updatedAt),
+    };
+};
+
+const extractPickups = (body) => {
+    const inner = body?.data && !Array.isArray(body.data) ? body.data : {};
+    return [
+        body?.pickups, inner?.pickups, body?.records, inner?.records,
+        body?.items, inner?.items, inner?.data, body?.data, body,
+    ].find(Array.isArray) || [];
+};
+
+// Load one tab's pickups (first 100; search/sort/filters run in the browser)
+const fetchPickups = async (url, label) => {
+    try {
+        const { data } = await api.get(url, { params: { page: 1, limit: 100 } });
+        return extractPickups(data).map(toPickupRow);
+    } catch (error) {
+        console.error(`Error fetching ${label} pickups:`, error);
+        return [];
+    }
+};
+
+const fetchScheduledPickups = () => fetchPickups('/psp/waste-management/pickups/pending', 'pending');
+const fetchAssignedPickups = () => fetchPickups('/psp/waste-management/assigned-pickups', 'assigned');
+const fetchCompletedPickups = () => fetchPickups('/psp/waste-management/completed', 'completed');
 
 
 // --- HELPER HOOK for sorting ---
@@ -193,14 +261,40 @@ const AssignTeamMemberModal = ({ isOpen, onClose, onBack, pickup, onAssignSucces
     const [selectedMember, setSelectedMember] = useState('');
     const [email, setEmail] = useState('');
     const [comment, setComment] = useState('');
+    const [pspTeamMembers, setPspTeamMembers] = useState([]);
+    const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [error, setError] = useState('');
 
-    // Clear form when modal opens to ensure fresh state
+    // Clear form and load this PSP's team members when the modal opens
     useEffect(() => {
-        if (isOpen) {
-            setSelectedMember('');
-            setEmail('');
-            setComment('');
-        }
+        if (!isOpen) return;
+        setSelectedMember('');
+        setEmail('');
+        setComment('');
+        setError('');
+
+        let active = true;
+        setIsLoadingMembers(true);
+        api.get('/lawma/psps/team/members')
+            .then(({ data }) => {
+                const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+                if (!active) return;
+                setPspTeamMembers(list.map((m) => ({
+                    id: String(m._id || m.id),
+                    name: m.name || m.fullName || m.email || 'Unnamed member',
+                    email: m.email || '',
+                    status: m.status ? m.status.charAt(0).toUpperCase() + m.status.slice(1) : 'Active',
+                })));
+            })
+            .catch((err) => {
+                console.error('Error loading PSP team members:', err);
+                if (active) setPspTeamMembers([]);
+            })
+            .finally(() => {
+                if (active) setIsLoadingMembers(false);
+            });
+        return () => { active = false; };
     }, [isOpen]);
 
     if (!isOpen) return null;
@@ -212,33 +306,49 @@ const AssignTeamMemberModal = ({ isOpen, onClose, onBack, pickup, onAssignSucces
         setComment('');
     };
 
-    const handleSubmit = (e) => {
+    // PATCH /psp/waste-management/pickups/{id}/assign-team-member { teamMemberId, teamMemberEmail, note }
+    const handleSubmit = async (e) => {
         e.preventDefault();
-        // Handle form submission here
-        console.log('Assigning member:', { selectedMember, email, comment, pickup });
-        
-        // Get the selected member's name for the notification
-        const member = pspTeamMembers.find(m => m.id.toString() === selectedMember);
-        const memberName = member ? member.name : 'Unknown Member';
-        
-        // Trigger success notification
-        if (onAssignSuccess) {
-            onAssignSuccess(`Team member ${memberName} has been successfully assigned to ${pickup?.id}`);
+        setError('');
+
+        if (!selectedMember || !email.trim() || !comment.trim()) {
+            setError('Please choose a team member, confirm their email and add a comment.');
+            return;
         }
-        
-        // Clear the form after successful assignment
-        clearForm();
-        
-        onClose();
+        const pickupId = pickup?.pickupId || pickup?._id;
+        if (!pickupId) {
+            setError('This pickup has no id, so it cannot be assigned.');
+            return;
+        }
+
+        const member = pspTeamMembers.find(m => m.id === selectedMember);
+        const memberName = member ? member.name : 'Team member';
+
+        setIsSubmitting(true);
+        try {
+            await api.patch(`/psp/waste-management/pickups/${pickupId}/assign-team-member`, {
+                teamMemberId: selectedMember,
+                teamMemberEmail: email.trim(),
+                note: comment.trim(),
+            });
+            if (onAssignSuccess) {
+                onAssignSuccess(`${memberName} has been successfully assigned to ${pickup?.id}`);
+            }
+            clearForm();
+            onClose();
+        } catch (err) {
+            console.error('Error assigning team member:', err);
+            setError(err?.response?.data?.message || 'Could not assign the team member. Please try again.');
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     const handleMemberChange = (e) => {
         const memberId = e.target.value;
         setSelectedMember(memberId);
-        const member = pspTeamMembers.find(m => m.id.toString() === memberId);
-        if (member) {
-            setEmail(member.email);
-        }
+        const member = pspTeamMembers.find(m => m.id === memberId);
+        setEmail(member ? member.email : '');
     };
 
     return (
@@ -274,7 +384,7 @@ const AssignTeamMemberModal = ({ isOpen, onClose, onBack, pickup, onAssignSucces
                                     onChange={handleMemberChange}
                                     className="w-full px-4 py-2.5 border border-zinc-200 rounded-md appearance-none bg-white"
                                 >
-                                    <option value="">Choose a team member</option>
+                                    <option value="">{isLoadingMembers ? 'Loading team members…' : pspTeamMembers.length ? 'Choose a team member' : 'No team members found'}</option>
                                     {pspTeamMembers.map(member => (
                                         <option key={member.id} value={member.id}>
                                             {member.name} - {member.status}
@@ -307,16 +417,21 @@ const AssignTeamMemberModal = ({ isOpen, onClose, onBack, pickup, onAssignSucces
                             onChange={(e) => setComment(e.target.value)}
                             placeholder="Add comment" 
                             rows="4" 
+                            required
                             className="w-full px-4 py-2.5 border border-zinc-200 rounded-md"
                         ></textarea>
                     </div>
+
+                    {error && (
+                        <p className="mb-4 text-sm text-red-600">{error}</p>
+                    )}
 
                     <div className='flex justify-end gap-2'>
                         <button onClick={onClose} type="button" className="text-green-800 border border-green-800 px-6 py-2.5 rounded-md hover:bg-zinc-100 transition-colors text-sm font-semibold">
                             Cancel
                         </button>
-                        <button type="submit" className="bg-green-700 text-white px-6 py-2.5 rounded-md hover:bg-green-800 transition-colors text-sm font-semibold">
-                            Assign member
+                        <button type="submit" disabled={isSubmitting} className="bg-green-700 text-white px-6 py-2.5 rounded-md hover:bg-green-800 transition-colors text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
+                            {isSubmitting ? 'Assigning…' : 'Assign member'}
                         </button>
                     </div>
                 </form>
@@ -654,6 +769,7 @@ const FilterModal = ({ isOpen, onClose, filters, onFilterChange, onDateRangeChan
 
 export default function WasteManagement() {
     const [activeTab, setActiveTab] = useState('Scheduled pickups');
+    const [tableRefreshKey, setTableRefreshKey] = useState(0);
     const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
     const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
     const [selectedPickup, setSelectedPickup] = useState(null);
@@ -696,6 +812,7 @@ export default function WasteManagement() {
     };
 
     const handleAssignSuccess = (message) => {
+        setTableRefreshKey((k) => k + 1); // reload tabs so the pickup moves to Assigned
         setNotification({
             isVisible: true,
             message: message,
@@ -753,9 +870,6 @@ export default function WasteManagement() {
         setIsExporting(true);
         
         try {
-            // Add a small delay to make the loading state visible
-            await new Promise(resolve => setTimeout(resolve, 500));
-
             let csvContent = '';
             let filename = '';
 
@@ -765,15 +879,15 @@ export default function WasteManagement() {
 
             switch (activeTab) {
                 case 'Scheduled pickups':
-                    data = scheduledPickups;
+                    data = await fetchScheduledPickups();
                     headers = ['S/N', 'Waste ID', 'Customer Name', 'Phone', 'Email', 'Address', 'LGA', 'LCDA', 'PSP Team', 'Fill Level', 'Note'];
                     break;
                 case 'Assigned':
-                    data = assignedPickups;
+                    data = await fetchAssignedPickups();
                     headers = ['S/N', 'Waste ID', 'Name', 'Address', 'Assigned To', 'Date Assigned'];
                     break;
                 case 'Completed':
-                    data = completedPickups;
+                    data = await fetchCompletedPickups();
                     headers = ['S/N', 'Waste ID', 'Name', 'Address', 'Assigned To', 'Date Completed'];
                     break;
                 default:
@@ -878,11 +992,11 @@ export default function WasteManagement() {
     const renderTable = () => {
         switch (activeTab) {
             case 'Scheduled pickups':
-                return <ScheduledPickupsTable onScheduleClick={handleScheduleClick} searchTerm={searchTerm} filters={filters} />;
+                return <ScheduledPickupsTable key={`scheduled-${tableRefreshKey}`} onScheduleClick={handleScheduleClick} searchTerm={searchTerm} filters={filters} />;
             case 'Assigned':
-                return <AssignedPickupsTable searchTerm={searchTerm} filters={filters} />;
+                return <AssignedPickupsTable key={`assigned-${tableRefreshKey}`} searchTerm={searchTerm} filters={filters} />;
             case 'Completed':
-                return <CompletedPickupsTable searchTerm={searchTerm} filters={filters} />;
+                return <CompletedPickupsTable key={`completed-${tableRefreshKey}`} searchTerm={searchTerm} filters={filters} />;
             default:
                 return null;
         }

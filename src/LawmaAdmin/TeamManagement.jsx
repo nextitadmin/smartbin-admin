@@ -1316,7 +1316,7 @@ const TeamManagement = () => {
                                                         {/* Privileges */}
                                                         <div className="w-1/2 flex items-center">
                                                             <div className="flex gap-x-4 gap-y-2">
-                                                                {["View", "Edit", "Export", "Something"].map((priv, i) => (
+                                                                {["View", "Edit", "Export"].map((priv, i) => (
                                                                     <label
                                                                         key={i}
                                                                         className="flex items-center space-x-2 text-lg"

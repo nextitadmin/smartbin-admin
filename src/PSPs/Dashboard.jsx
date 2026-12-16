@@ -277,6 +277,75 @@ const PendingRequestsTable = ({ requests, isLoading }) => {
 };
 
 
+// --- API RESPONSE HELPERS --- //
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const extractPickupsData = (response) => {
+    const payload = response?.data?.data ?? response?.data ?? {};
+    const list = Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.pickups)
+            ? payload.pickups
+            : Array.isArray(payload?.records)
+                ? payload.records
+                : Array.isArray(payload?.data)
+                    ? payload.data
+                    : Array.isArray(payload)
+                        ? payload
+                        : [];
+
+    const paging = payload?.paging || payload?.pagination || payload?.meta || {};
+    const total = Number(
+        paging.total ?? paging.totalCount ?? payload?.total ?? payload?.totalCount ?? list.length
+    ) || 0;
+
+    return { list, total, payload };
+};
+
+const buildMonthlyChartData = (pickups) => {
+    const counts = MONTH_NAMES.map((name) => ({ name, disposals: 0 }));
+    pickups.forEach((item) => {
+        const rawDate = item.pickupDate || item.scheduledDate || item.createdAt || item.date || item.updatedAt;
+        if (!rawDate) return;
+        const parsed = new Date(rawDate);
+        if (!Number.isNaN(parsed.getTime())) {
+            counts[parsed.getMonth()].disposals += 1;
+        }
+    });
+    return counts;
+};
+
+const mapPendingRequest = (item, index) => {
+    const rawId = item._id || item.id || '';
+    const wasteId = item.wasteId || item.pickupId || item.reference || (rawId ? `#${String(rawId).slice(-8).toUpperCase()}` : `#REQ-${index + 1}`);
+    const user = item.user || item.resident || item.corporate || item.customer || {};
+    const customerName =
+        item.customerName ||
+        user.name ||
+        `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
+        item.name ||
+        '-';
+    const phone = item.phone || item.phoneNumber || user.phoneNumber || user.phone || '-';
+    const address =
+        item.address ||
+        (typeof user.address === 'string' ? user.address : null) ||
+        item.location ||
+        item.lga ||
+        '-';
+    const rawStatus = item.status || 'Pending';
+    const status = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1);
+
+    return {
+        id: index + 1,
+        wasteId,
+        customerName,
+        phone,
+        address,
+        status,
+    };
+};
+
 // --- MAIN APP COMPONENT --- //
 
 export default function App() {
@@ -293,24 +362,33 @@ export default function App() {
     useEffect(() => {
         const loadData = async () => {
             try {
-                const response = await api.get('/psps'); 
-                const payload = response?.data?.data ?? response?.data ?? {};
+                const [pendingRes, completedRes] = await Promise.allSettled([
+                    api.get('/psp/waste-management/pickups/pending', { params: { page: 1, limit: 50 } }),
+                    api.get('/psp/waste-management/completed', { params: { page: 1, limit: 100 } }),
+                ]);
 
-                const nextStats = payload.stats ?? payload;
-                const nextChartData = payload.chartData ?? payload.chart_data ?? payload.disposals ?? [];
-                const nextPayments = payload.payments ?? payload.recentPayments ?? payload.recent_payments ?? [];
-                const nextBills = payload.bills ?? payload.recentBills ?? payload.recent_bills ?? [];
-                const nextRequests = payload.requests ?? payload.pendingRequests ?? payload.pending_requests ?? [];
+                const pendingData = pendingRes.status === 'fulfilled'
+                    ? extractPickupsData(pendingRes.value)
+                    : { list: [], total: 0, payload: {} };
+
+                const completedData = completedRes.status === 'fulfilled'
+                    ? extractPickupsData(completedRes.value)
+                    : { list: [], total: 0, payload: {} };
+
+                const summary = completedData.payload?.summary || completedData.payload?.stats || {};
+                const amountGenerated = Number(
+                    summary.amountGenerated ?? summary.totalAmount ?? summary.revenue ?? 0
+                ) || completedData.list.reduce((sum, item) => sum + (Number(item.amount || item.cost || item.fee) || 0), 0);
 
                 setStats({
-                    wastePickedUp: nextStats?.wastePickedUp ?? nextStats?.waste_picked_up ?? 0,
-                    pendingPickups: nextStats?.pendingPickups ?? nextStats?.pending_pickups ?? 0,
-                    amountGenerated: nextStats?.amountGenerated ?? nextStats?.amount_generated ?? 0,
+                    wastePickedUp: completedData.total,
+                    pendingPickups: pendingData.total,
+                    amountGenerated,
                 });
-                setChartData(Array.isArray(nextChartData) ? nextChartData : []);
-                setPayments(Array.isArray(nextPayments) ? nextPayments : []);
-                setBills(Array.isArray(nextBills) ? nextBills : []);
-                setRequests(Array.isArray(nextRequests) ? nextRequests : []);
+                setChartData(buildMonthlyChartData(completedData.list));
+                setPayments([]);
+                setBills([]);
+                setRequests(pendingData.list.map(mapPendingRequest));
             } catch (error) {
                 console.error("Failed to fetch dashboard data", error);
                 setStats({ wastePickedUp: 0, pendingPickups: 0, amountGenerated: 0 });

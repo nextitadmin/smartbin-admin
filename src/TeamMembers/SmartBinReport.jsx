@@ -78,7 +78,7 @@ const SmartBinReport = () => {
                 setIsLoading(false);
                 return;
             }
-            const { data } = await api.get(`/corporate/reports/${binData}`);
+            const { data } = await api.get(`/lawma/smartbin-partners/reports/${binData}`);
             if (data.success) {
                 const reportsData = data.data.data.records.map((item, index) => ({
                     sn: index + 1,
