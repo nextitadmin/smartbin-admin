@@ -110,7 +110,7 @@ const PaymentReportPage = () => {
                 return;
             }
 
-            const { data } = await api.get(`/corporate/reports/${paymentData}`);
+            const { data } = await api.get(`/lawma/smartbin-partners/reports/${paymentData}`);
             if (data.success) {
                 const reportsData = data.data.data.records.map((item, index) => ({
                     sn: index + 1,

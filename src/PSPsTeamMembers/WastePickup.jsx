@@ -2,6 +2,40 @@ import React, { useEffect, useMemo, useState } from "react";
 import Sidebar from "../components/PSPsTeamMembers/Sidebar";
 import Topbar from "../components/PSPsTeamMembers/Topbar";
 import { LoadingSpinnerIcon, SearchIcon } from "../components/icons";
+import api from "../api/apiConfig";
+
+// Map a pickup from GET /psp/waste-management/assigned-pickups onto the page's fields
+function toPickupRow(p, index) {
+  const user = p.user || p.customer || p.resident || {};
+  const id = p.wasteId || p._id || p.id || p.pickupId;
+  const rawFill = p.fillUpLevel ?? p.fillLevel ?? p.binFillLevel;
+  const fill = parseFillLevel(rawFill);
+  return {
+    ...p,
+    id: id ? String(id) : `row-${index}`,
+    wasteId: id ? String(id) : "N/A",
+    name:
+      p.customerName || p.name || user.name || user.fullName ||
+      [user.firstName, user.lastName].filter(Boolean).join(" ") || "N/A",
+    address: p.address || p.pickupAddress || user.address || "N/A",
+    phone: p.phone || p.phoneNumber || p.customerPhone || user.phone || user.phoneNumber || "N/A",
+    email: p.email || p.customerEmail || user.email || "",
+    // fillUpLevel may be a number, "75%" or "N/A"
+    fillLevel: fill == null ? "N/A" : `${fill}%`,
+    lga: p.lga || user.lga || "",
+    lcda: p.lcda || p.lga || "",
+    note: p.note || p.notes || p.comment || "",
+  };
+}
+
+function extractPickups(body) {
+  const inner = body?.data && !Array.isArray(body.data) ? body.data : {};
+  return (
+    [body?.pickups, inner?.pickups, inner?.records, inner?.items, inner?.data, body?.data, body].find(
+      Array.isArray,
+    ) || []
+  );
+}
 
 
 
@@ -474,6 +508,41 @@ export default function WastePickup() {
   const [activeTab, setActiveTab] = useState("assigned"); // assigned | completed
   const [selectedRow, setSelectedRow] = useState(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  // Loading / error state per tab
+  const [isLoading, setIsLoading] = useState({ assigned: true, completed: true });
+  const [loadError, setLoadError] = useState({ assigned: "", completed: "" });
+
+  // Assigned: GET /psp/waste-management/assigned-pickups; Completed: GET /psp/waste-management/completed
+  useEffect(() => {
+    let active = true;
+    const load = (tab, url, setRows) => {
+      setIsLoading((p) => ({ ...p, [tab]: true }));
+      api
+        .get(url, { params: { page: 1, limit: 100 } })
+        .then(({ data }) => {
+          if (!active) return;
+          setRows(extractPickups(data).map(toPickupRow));
+          setLoadError((p) => ({ ...p, [tab]: "" }));
+        })
+        .catch((error) => {
+          console.error(`Error fetching ${tab} pickups:`, error);
+          if (!active) return;
+          setRows([]);
+          setLoadError((p) => ({
+            ...p,
+            [tab]: error?.response?.data?.message || `Could not load ${tab} pickups.`,
+          }));
+        })
+        .finally(() => {
+          if (active) setIsLoading((p) => ({ ...p, [tab]: false }));
+        });
+    };
+    load("assigned", "/psp/waste-management/assigned-pickups", setAssignedRows);
+    load("completed", "/psp/waste-management/completed", setCompletedRows);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleMarkCompleted = (row) => {
     setAssignedRows((prev) => prev.filter((item) => item.id !== row.id));
@@ -637,7 +706,13 @@ export default function WastePickup() {
               </div>
 
               <div className="flex flex-col gap-6">
-                {activeTab === "assigned" ? (
+                {isLoading[activeTab] ? (
+                  <div className="p-8 flex items-center justify-center gap-2 text-zinc-500 bg-white rounded-2xl">
+                    <LoadingSpinnerIcon className="h-5 w-5" /> Loading {activeTab} pickups…
+                  </div>
+                ) : loadError[activeTab] ? (
+                  <div className="p-8 text-center text-red-600 bg-white rounded-2xl">{loadError[activeTab]}</div>
+                ) : activeTab === "assigned" ? (
                   <>
                     {/* Mobile: cards, no table */}
                     <div className="md:hidden">

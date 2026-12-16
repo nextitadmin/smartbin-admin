@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import Sidebar from "../components/PSPs/Sidebar";
 import Topbar from "../components/PSPs/Topbar";
 import api from "../api/apiConfig";
+import { fetchPSPPermissions } from "../api/pspApi";
 
 import {
   PlusIcon,
@@ -22,6 +23,18 @@ import SkeletonLoader from "../components/SkeletonLoader";
 
 
 // Main Component
+// Used when GET /psps/permissions fails or returns nothing
+const DEFAULT_MODULES = [
+  { id: 1, name: "PSPs", value: "psps" },
+  { id: 2, name: "Revenue", value: "revenue" },
+  { id: 3, name: "Waste Management", value: "waste-management" },
+  { id: 4, name: "User Management", value: "user-management" },
+  { id: 5, name: "Reports", value: "reports" },
+  { id: 6, name: "Analytics", value: "analytics" },
+  { id: 7, name: "Settings", value: "settings" },
+];
+const DEFAULT_PRIVILEGES = ["View", "Edit", "Export"];
+
 const TeamManagement = () => {
   const [teamMembers, setTeamMembers] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -49,7 +62,7 @@ const TeamManagement = () => {
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [newRole, setNewRole] = useState("Admin");
+  const [newRole, setNewRole] = useState("");
   const [newStatus, setNewStatus] = useState("Active");
   const [newRoleName, setNewRoleName] = useState("");
 
@@ -85,6 +98,20 @@ const TeamManagement = () => {
     "support",
   ];
 
+  // Role names for the member form, from GET /psps/roles (fallback: ROLES)
+  const roleOptions = useMemo(() => {
+    const names = roles
+      .map((r) => (typeof r === "string" ? r : r?.role || r?.name))
+      .filter(Boolean);
+    const list = names.length ? names : ROLES;
+    const unique = [...new Set(list)];
+    if (newRole && !unique.some((n) => n.toLowerCase() === newRole.toLowerCase())) {
+      unique.unshift(newRole);
+    }
+    return unique;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roles, newRole]);
+
   // Modules for dropdown
   const [modules, setModules] = useState([{ name: "", privileges: [] }]);
 
@@ -97,16 +124,22 @@ const TeamManagement = () => {
   // Role removal loading state
   const [isRemovingRole, setIsRemovingRole] = useState(false);
 
-  // Available modules for the select dropdown
-  const availableModules = [
-    { id: 1, name: "PSPs", value: "psps" },
-    { id: 2, name: "Revenue", value: "revenue" },
-    { id: 3, name: "Waste Management", value: "waste-management" },
-    { id: 4, name: "User Management", value: "user-management" },
-    { id: 5, name: "Reports", value: "reports" },
-    { id: 6, name: "Analytics", value: "analytics" },
-    { id: 7, name: "Settings", value: "settings" },
-  ];
+  // Modules and privileges for the role form, from GET /psps/permissions (defaults if it fails or is empty)
+  const [availableModules, setAvailableModules] = useState(DEFAULT_MODULES);
+
+  useEffect(() => {
+    fetchPSPPermissions()
+      .then((list) => {
+        if (list.length) setAvailableModules(list);
+      })
+      .catch((error) => console.error("Error fetching permissions:", error));
+  }, []);
+
+  // Privileges offered for a module row: the module's own from the API, else View / Edit / Export
+  const privilegesFor = (moduleValue) => {
+    const found = availableModules.find((m) => m.value === moduleValue);
+    return found?.privileges?.length ? found.privileges : DEFAULT_PRIVILEGES;
+  };
 
   // Add module
   const addModule = () => {
@@ -231,7 +264,7 @@ const TeamManagement = () => {
       console.log("deactivating member", memberId, "pspId", pspIdString);
       const deactivateUrl = `/lawma/psps/team/members/${memberId}?pspId=${pspIdString}`;
       const deactivatePayload = {
-        status: "deactivated",
+        status: "inactive",
         pspId: pspIdString,
         psp_id: pspIdString,
       };
@@ -333,7 +366,7 @@ const TeamManagement = () => {
     console.log("handleAddMemberSubmit called, pspId state=", pspId);
 
     // 1. Validations
-    if (!newName || !newEmail || !newPhone) {
+    if (!newName || !newEmail || !newPhone || !newRole) {
       showNotification("Please fill all required fields.", "error");
       return;
     }
@@ -439,7 +472,7 @@ const TeamManagement = () => {
     setNewName("");
     setNewEmail("");
     setNewPhone("");
-    setNewRole("Admin");
+    setNewRole("");
     setNewStatus("Active");
   };
   // Handle edit member button click
@@ -453,7 +486,7 @@ const TeamManagement = () => {
       setNewName(memberToEdit.name || "");
       setNewEmail(memberToEdit.email || "");
       setNewPhone(memberToEdit.phoneNumber || memberToEdit.phone || "");
-      setNewRole(memberToEdit.role || "Admin");
+      setNewRole(memberToEdit.role || "");
 
       // Ensure the status is normalized for the dropdown (e.g., "active" -> "Active")
       const rawStatus = memberToEdit.status || "Active";
@@ -1380,7 +1413,34 @@ const TeamManagement = () => {
                           required
                         />
                       </div>
-                      {/* Role Field (Existing) */}
+                      <div className="mb-4">
+                        <label
+                          htmlFor="memberRole"
+                          className="block text-sm font-medium text-zinc-700 mb-1"
+                        >
+                          Role
+                        </label>
+                        <select
+                          id="memberRole"
+                          value={
+                            roleOptions.find(
+                              (n) => n.toLowerCase() === newRole.toLowerCase(),
+                            ) || ""
+                          }
+                          onChange={(e) => setNewRole(e.target.value)}
+                          className="w-full lg:p-4 p-2 border border-zinc-300 rounded-2xl focus:ring focus:border-green-700"
+                          required
+                        >
+                          <option value="" disabled>
+                            Select role
+                          </option>
+                          {roleOptions.map((roleName) => (
+                            <option key={roleName} value={roleName}>
+                              {roleName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="mb-4">
                         <label className="block text-sm font-medium text-zinc-700 mb-1">
                           Status
@@ -1492,7 +1552,7 @@ const TeamManagement = () => {
                             {/* Privileges */}
                             <div className="w-1/2 flex items-center">
                               <div className="flex gap-x-4 gap-y-2">
-                                {["View", "Edit", "Export", "Something"].map(
+                                {privilegesFor(modules[index].name).map(
                                   (priv, i) => (
                                     <label
                                       key={i}

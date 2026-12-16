@@ -127,6 +127,69 @@ const CustomizedXAxisTick = (props) => {
 };
 
 
+// --- Overview helpers (stats are derived from GET /lawma/smartbins/orders) ---
+const OVERVIEW_PAGE_SIZE = 100;
+const OVERVIEW_MAX_PAGES = 50;
+
+const extractOrders = (response) => {
+    const payload = response?.data?.data ?? response?.data ?? {};
+    const list = [payload?.orders, payload?.records, payload?.items, payload?.data, payload,
+        response?.data?.orders, response?.data?.records, response?.data]
+        .find(Array.isArray) || [];
+    const paging = payload?.paging || payload?.pagination || payload?.meta ||
+        response?.data?.paging || response?.data?.pagination || null;
+    return { list, paging };
+};
+
+// Load every order: first page tells us how many pages there are, the rest load in parallel
+const fetchAllOrders = async () => {
+    const first = extractOrders(await api.get('lawma/smartbins/orders', { params: { page: 1, limit: OVERVIEW_PAGE_SIZE } }));
+    const total = Number(first.paging?.total ?? first.paging?.totalCount ?? first.paging?.totalRecords ?? 0);
+    const limit = Number(first.paging?.limit ?? first.paging?.size ?? first.paging?.pageSize ?? OVERVIEW_PAGE_SIZE) || OVERVIEW_PAGE_SIZE;
+    const pages = Math.min(
+        OVERVIEW_MAX_PAGES,
+        Number(first.paging?.pages ?? first.paging?.totalPages ?? (total ? Math.ceil(total / limit) : 1)) || 1
+    );
+    if (pages <= 1) return first.list;
+
+    const rest = await Promise.all(
+        Array.from({ length: pages - 1 }, (_, i) =>
+            api.get('lawma/smartbins/orders', { params: { page: i + 2, limit: OVERVIEW_PAGE_SIZE } })
+                .then((res) => extractOrders(res).list)
+                .catch(() => [])
+        )
+    );
+    return first.list.concat(...rest);
+};
+
+// 'smart' | 'non_smart' | null when the order doesn't say
+const getOrderBinType = (o) => {
+    const raw = String(o.binType || o.bin_type || o.binCategory || '').toLowerCase().replace(/[\s-]+/g, '_');
+    if (!raw) return null;
+    return raw.includes('non') ? 'non_smart' : 'smart';
+};
+
+const getOrderCustomerKey = (o) => {
+    const key = o.userId || o.customerId || o.user?._id || o.user?.id || o.email || o.user?.email ||
+        o.phoneNumber || o.phone || o.customerName || o.name;
+    return key ? String(key).trim().toLowerCase() : null;
+};
+
+const KNOWN_LGAS = [
+    'Agege', 'Ajeromi-Ifelodun', 'Alimosho', 'Amuwo-Odofin', 'Apapa', 'Badagry', 'Epe',
+    'Eti-Osa', 'Ibeju-Lekki', 'Ifako-Ijaiye', 'Ikeja', 'Ikorodu', 'Kosofe', 'Lagos Island',
+    'Lagos Mainland', 'Mushin', 'Ojo', 'Oshodi-Isolo', 'Shomolu', 'Surulere',
+];
+
+const detectOrderLga = (o) => {
+    const explicit = o.lga || o.localGovernmentArea || o.user?.lga;
+    if (explicit) return explicit;
+    const text = [o.address, o.destination, o.deliveryAddress, o.delivery_address, o.user?.address]
+        .filter((v) => typeof v === 'string').join(' ').toLowerCase().replace(/\s+/g, ' ');
+    if (!text) return null;
+    return KNOWN_LGAS.find((l) => text.includes(l.toLowerCase()) || text.includes(l.toLowerCase().replace('-', ' '))) || null;
+};
+
 // --- Main Component ---
 export default function SmartbinManagement() {
     const navigate = useNavigate();
@@ -385,55 +448,62 @@ export default function SmartbinManagement() {
 
     // --- API LOGIC ---
     
-    // Fetch smartbin overview data (stats, charts, etc.)
+    // Build overview data (stats, LGA chart) from GET /lawma/smartbins/orders
     const fetchSmartbinOverview = useCallback(async () => {
+        const emptyStats = {
+            totalUsers: 0,
+            smartBinRequests: 0,
+            smartBinsDelivered: 0,
+            userDistribution: [],
+            recentlyDelivered: [],
+        };
         try {
-            const response = await api.get('lawma/smartbins/lawma-admin/overview', {
-                params: {
-                    year: Number(overviewYear),
-                    binType: overviewBinType
-                }
+            const orders = await fetchAllOrders();
+            const year = Number(overviewYear);
+
+            const inScope = orders.filter((o) => {
+                const created = new Date(o.createdAt || o.datePending || o.date || o.orderDate || o.created_at);
+                if (!isNaN(created.getTime()) && created.getFullYear() !== year) return false;
+                const type = getOrderBinType(o);
+                return !type || type === overviewBinType; // keep orders with no bin type recorded
             });
 
-            // Map smartbinUsersByLGA -> userDistribution for chart
-            const lgaArray = Array.isArray(response.data.smartbinUsersByLGA)
-                ? response.data.smartbinUsersByLGA
-                : [];
+            const isDelivered = (o) => /deliver/.test(String(o.status || o.orderStatus || o.deliveryStatus || o.currentStatus || '').toLowerCase());
+
+            const customers = new Set();
+            const customersByLga = new Map();
+            inScope.forEach((o) => {
+                const key = getOrderCustomerKey(o);
+                if (!key) return;
+                customers.add(key);
+                const lga = detectOrderLga(o) || 'Unknown';
+                if (!customersByLga.has(lga)) customersByLga.set(lga, new Set());
+                customersByLga.get(lga).add(key);
+            });
 
             const toAbbr = (name) => {
                 const cleaned = String(name || 'UNK').replace(/[^A-Za-z]/g, '');
                 return cleaned.slice(0, 3).toUpperCase() || 'UNK';
             };
 
-            let userDistribution = lgaArray
-                .map((item) => ({
-                    name: toAbbr(item.lgaName),
-                    fullName: item.lgaName || 'Unknown',
-                    users: Number(item.count) || 0,
+            const userDistribution = [...customersByLga.entries()]
+                .map(([lgaName, set]) => ({
+                    name: toAbbr(lgaName),
+                    fullName: lgaName,
+                    users: set.size,
                 }))
                 .sort((a, b) => b.users - a.users);
 
-            // Use actual data from API with fallbacks
-            const transformedData = {
-                totalUsers: Number(response.data.totalSmartbinUsers) || 0,
-                smartBinRequests: Number(response.data.smartbinRequests) || 0,
-                smartBinsDelivered: Number(response.data.deliveredSmartbins) || 0,
-                userDistribution,
-                // This endpoint doesn't provide recent deliveries; keep empty for now
-                recentlyDelivered: [],
-            };
-
-            setStats(transformedData);
-
-        } catch (error) {
-            console.error('Error fetching smartbin overview:', error);
             setStats({
-                totalUsers: 0,
-                smartBinRequests: 0,
-                smartBinsDelivered: 0,
-                userDistribution: [],
+                totalUsers: customers.size,
+                smartBinRequests: inScope.length,
+                smartBinsDelivered: inScope.filter(isDelivered).length,
+                userDistribution,
                 recentlyDelivered: [],
             });
+        } catch (error) {
+            console.error('Error building smartbin overview from orders:', error);
+            setStats(emptyStats);
         }
     }, [overviewYear, overviewBinType]);
 

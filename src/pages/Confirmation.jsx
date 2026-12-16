@@ -82,8 +82,8 @@ const EmailVerification = () => {
         const loginEndpoints = {
             SuperAdmin: "/lawma/auth/verify-login",
             LawmaAdmin: "/lawma/auth/verify-login",
-            Partners: "/lawma/auth/verify-login",
-            TeamMembers: "/lawma/auth/verify-login",
+            Partners: "/lawma-partner/auth/verify-login",
+            TeamMembers: "/lawma-partner/auth/verify-login",
             PSPs: "/psps/auth/verify-login",
             PSPsTeamMembers: "/psps/auth/verify-login"
 
@@ -104,10 +104,23 @@ const EmailVerification = () => {
             const userId =
                 data.data?.attributes?._id ||
                 data.data?.user?._id ||
-                data.data?._id || data.data.manager?._id;
+                data.data?._id || data.data?.data?._id || data.data?.manager?._id || data.data?.partner?._id;
+
+            const token =
+                data.data?.token ||
+                data.data?.accessToken ||
+                data.data?.access_token ||
+                data.token ||
+                data.accessToken;
+
+            if (data.success && !token) {
+                console.error("Login verified but no token in response:", data);
+                setNotification({ type: 'error', message: 'Login succeeded but no session token was returned. Please try again.' });
+                return;
+            }
 
             if (data.success) {
-                setBearer(data.data.token);
+                setBearer(token);
                 setAuth(userId);
 
                 // Set user data for SuperAdmin directly from login response

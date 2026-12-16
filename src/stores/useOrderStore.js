@@ -1,6 +1,26 @@
 import { create } from 'zustand';
 import { orderService } from '../services/orderService';
 
+// Normalise whatever summary shape the API gives into the four Order Management cards
+const toNumber = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+const normalizeSummary = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+  const totalOrders = toNumber(raw.totalOrders ?? raw.total ?? raw.totalSmartbinOrders);
+  const completedOrders = toNumber(raw.completedOrders ?? raw.completed ?? raw.deliveredOrders ?? raw.totalDeliveredSmartbins);
+  const orderValue = toNumber(raw.orderValue ?? raw.totalOrderValue ?? raw.totalValue ?? raw.totalRevenue ?? raw.revenue);
+  let ongoingOrders = toNumber(raw.ongoingOrders ?? raw.ongoing ?? raw.pendingOrders ?? raw.inProgress);
+  if (ongoingOrders === null && totalOrders !== null && completedOrders !== null) {
+    ongoingOrders = Math.max(0, totalOrders - completedOrders);
+  }
+  if ([totalOrders, completedOrders, orderValue, ongoingOrders].every((v) => v === null)) return null;
+  return {
+    totalOrders: totalOrders ?? 0,
+    completedOrders: completedOrders ?? 0,
+    orderValue: orderValue ?? 0,
+    ongoingOrders: ongoingOrders ?? 0,
+  };
+};
+
 const useOrderStore = create((set, get) => ({
   orders: [],
   dashboardStats: null,
@@ -40,9 +60,19 @@ const useOrderStore = create((set, get) => ({
         ...record
       }));
 
+      // Card figures: use a summary from the list response if present, else the partner dashboard
+      let orderSummary = normalizeSummary(data.summary ?? data.stats ?? data.orderSummary ?? data.overview);
+      if (!orderSummary) {
+        try {
+          orderSummary = normalizeSummary(await orderService.getDashboardStats());
+        } catch {
+          orderSummary = null;
+        }
+      }
+
       set({
         orders: mappedOrders,
-        orderSummary: data.summary || null, // API might not return this here
+        orderSummary: orderSummary || { totalOrders: 0, completedOrders: 0, orderValue: 0, ongoingOrders: 0 },
         pagination: {
           total: data.paging?.total || 0,
           page: Number(data.paging?.page) || 1,
